@@ -1,0 +1,2026 @@
+---
+title: 💻 DS202W - Spring Term Summative
+author: "59136"
+format: html
+self-contained: true
+jupyter: python3
+engine: jupyter
+editor:
+  render-on-save: true
+  preview: true
+---
+
+**⚙️ Imports:**
+
+```{python}
+import pandas as pd
+import numpy as np
+import plotly.express as px 
+import matplotlib.pyplot as plt
+import warnings
+from sklearn.experimental import enable_iterative_imputer
+from sklearn.impute import IterativeImputer
+from sklearn.linear_model import BayesianRidge
+from sklearn.pipeline import Pipeline
+from sklearn.preprocessing import StandardScaler
+from sklearn.metrics import silhouette_score, silhouette_samples, calinski_harabasz_score, davies_bouldin_score
+from bertopic import BERTopic
+import spacy
+from collections import Counter
+from tqdm.auto import tqdm
+from matplotlib.patches import Patch
+from wordcloud import WordCloud
+from sklearn.feature_extraction.text import TfidfVectorizer
+from sklearn.decomposition import TruncatedSVD
+import plotly.graph_objects as go
+from sklearn.cluster import KMeans
+from sklearn.metrics import pairwise_distances
+from sklearn.ensemble import IsolationForest
+from sklearn.decomposition import LatentDirichletAllocation
+import umap
+from sklearn.metrics.pairwise import cosine_similarity
+import seaborn as sns
+import pyLDAvis
+from sklearn.neighbors import NearestNeighbors
+from sklearn.cluster import DBSCAN
+
+try:
+    import umap
+    UMAP_AVAILABLE = True
+except ImportError:
+    UMAP_AVAILABLE = False
+    print("umap-learn not installed — UMAP cells will be skipped")
+
+try:
+    from kneed import KneeLocator
+    KNEED_AVAILABLE = True
+except ImportError:
+    KNEED_AVAILABLE = False
+    print("kneed not installed — knee detection will be manual")
+
+try:
+    import kmedoids
+    KMEDOIDS_AVAILABLE = True
+except ImportError:
+    KMEDOIDS_AVAILABLE = False
+    print("kmedoids not installed — pip install kmedoids")
+
+try:
+    import missingno as msno
+    MSNO_AVAILABLE = True
+except ImportError:
+    MSNO_AVAILABLE = False
+    print("missingno not installed — pip install missingno")
+    
+try:
+    from sklearn.feature_extraction.text import CountVectorizer
+    cv = CountVectorizer(analyzer='word')
+    from sklearn.feature_extraction.text import _CountVectorizer
+except Exception:
+    pass
+
+# spaCy: disable components not needed for speed
+nlp = spacy.load('en_core_web_sm', disable=['ner', 'parser'])
+
+SEED = 42
+
+print('Libraries loaded successfully.')
+```
+
+**Instructions for reproducibility:**
+
+As this project uses large data files, they cannot be pushed to GitHub as this would cause issues with the repository. Therefore, you **must follow these instructions** to set up the repository on your local device to reproduce the code.
+
+1. Download the required dataset for Part A: 
+[![Download CSV](https://img.shields.io/badge/Download-data-960018?style=for-the-badge&logo=download)](https://www.kaggle.com/datasets/davidgauthier/glassdoor-job-reviews)
+
+2. Open the `.zip` file to extract the `.csv` file from it.
+
+3. Download the required dataset for Part B:
+[![Download CSV](https://img.shields.io/badge/Download-data-960018?style=for-the-badge&logo=download)](https://lse-dsi.github.io/DS202/2025-2026/winter-term/download/data/uk_petitions_final.csv)
+
+4. Create a folder called `data/` inside the repository and place both datasets inside this folder. Upon placing `glassdoor_reviews.csv` in the folder, it may raise a warning that the raw CSV contained unusual line terminator characters; select the option to remove them before placing them in the folder.
+
+5. Create a `.gitignore` file: in your terminal, locate the location of your GitHub repository and run `touch .gitignore`. There should be no output if this command succeeds.
+
+6. Open your `.gitignore` file and include the datasets to ensure that they are not tracked and pushed to GitHub by pasting the following in the file: `data/glassdoor_reviews.csv` and `data/uk_petitions_final.csv`
+
+7. Ensure that your repository structure looks like this, with the untracked datasets located in the `data/` folder:
+```text
+spring-term-summative/
+│
+├── code/
+├── data/
+├── README.md
+├── requirements.txt
+└── .gitignore
+```
+8. Save your changes and run `git status` in terminal to ensure that the `data/` folder with the datasets are not tracked. You may now safely push any changes.
+
+9. Install the required packages by running `pip install -r requirements.txt` in your terminal.
+
+Now you are ready to reproduce the code in this notebook! 
+
+#  **<span style="color: blue;">Part A: Similarity and Anomalies ~ Analysing Glassdoor Job Reviews</span>**
+
+Upon being commissioned to provide insights on the Glassdoor Job Reviews data, this project aims to reveal both the typical patterns and exceptional cases in job reviews found on the Glassdoor platform. To achieve this, we employ unsupervised learning techniques to examine two features of the dataset:
+
+#### 1. Similarity using **K-Medoids using Cosine Distance Clustering**: identify the similar groups in how employees describe their experiences
+#### 2. Anomaly Detection using **Isolation Forest**: flag the reviews which deviate and fall outside the typical structure of the reviews 
+
+Justifications for the employed techniques are discussed later in their respective sections. 
+
+By comparing both similar and anomalous reviews, we are able to identify what the common narratives exist regarding the workspace and the unusual experiences which reveal something crucial for senior stakeholders, particularly managers, to understand about employees. Studying both positive, neutral, and negative perspectives existing in the data reveals the nuanced ways in which employees communicate satisfaction, dissatisfaction, and organisational culture on online platforms. For stakeholders such as managers, these insights are critical to identify how to maintain and improve workplace life for employees to boost happiness, motivation, and productivity. 
+
+## **Exploratory Data Analysis (EDA)**
+
+Before beginning natural language processing, we must explore the dataset to inform our decisions and discussions on relationships and interpretations.
+
+### **Loading the data:**
+
+We load the dataset and can observe that there are 838,566 documents. This is a very large dataset, thus we will take a simple random sample (SRS) of the data later to save on computational power. 
+
+```{python}
+reviews = pd.read_csv("../data/glassdoor_reviews.csv")
+
+print(f"glassdoor_reviews.csv:  {len(reviews):,} rows  ×  {reviews.shape[1]} columns")
+print(f"Columns:   {list(reviews.columns)}")
+```
+
+Our interesting columns used for analysis will be:
+- `firm`
+
+- The numeric columns: 
+    - `overall_rating`
+    - `work_life_balance`
+    - `culture_values`
+    - `diversity_inclusion`
+    - `career_opp`
+    - `comp_benefits`
+    - `senior_mgmt` 
+- The text fields:
+    - `pros`
+    - `cons`
+
+We will not consider the text field `headline` as it simply serves as a summary of the `pros` and `cons` fields therefore would be redundant to include.
+
+```{python}
+reviews.head()
+```
+
+### **Exploration:**
+
+Now we produce some exploratory visuals on the raw dataset as part of our EDA.
+
+```{python}
+top_firms = reviews["firm"].value_counts().head(10)
+top_10_prop = top_firms / len(reviews)
+
+fig, ax = plt.subplots(figsize=(10, 5))
+top_10_prop.plot(kind="bar", ax=ax)
+
+ax.set_title("Proportion of total reviews contributed by the ten most reviewed firms")
+ax.set_xlabel("Firm")
+ax.set_ylabel("Proportion of reviews")
+ax.tick_params(axis="x", rotation=0)
+fig.suptitle(f"The ten most reviewed firms account for {round(top_10_prop.sum() * 100, 1)}% of reviews", fontsize=14)
+
+plt.tight_layout()
+plt.show()
+```
+
+The bar chart above reveals:
+- Review coverage is not evenly distributed across employers (firms).
+- The ten most reviewed firms account for approximately 42.2%, a large enough share of the corpus to matter for our interpretation.
+- This suggests that the patterns and clusters in the dataset may partly reflect the reviewing cultures of large, highly visible employers rather than the labour market as a whole.
+- This also supports the decision to use random sampling, since the raw corpus is not evenly balanced across firms.
+
+```{python}
+df = reviews.copy()
+
+df["pros"] = df["pros"].fillna("")
+df["cons"] = df["cons"].fillna("")
+
+# combine the pros and cons column to calculate full review length, we are doing this temporarily for now but will do it again permanently before NLP
+df["full_text"] = df["pros"] + " " + df["cons"]
+df["text_length"] = df["full_text"].str.split().str.len()
+
+df = df[df["overall_rating"].notna() & df["text_length"].notna()].copy()
+
+# create bins for text length in order to calculate mean rating within each bin
+df["length_bin"] = pd.qcut(df["text_length"], q=20, duplicates="drop")
+
+binned = (df.groupby("length_bin", observed=True)
+            .agg(mean_text_length=("text_length", "mean"),
+                mean_rating=("overall_rating", "mean"),
+                n_reviews=("overall_rating", "size"))
+    .reset_index())
+
+fig, ax = plt.subplots(figsize=(12, 5))
+
+ax.plot(binned["mean_text_length"], binned["mean_rating"], marker="o")
+
+ax.set_title("Average length of review by average overall rating given")
+ax.set_xlabel("Average review length (words)")
+ax.set_ylabel("Average overall rating")
+
+fig.suptitle("Longer reviews tend to be associated with lower overall ratings", fontsize=14)
+plt.tight_layout()
+plt.show()
+```
+
+The line plot above reveals:
+- Longer reviews tend to be associated with lower average ratings; there is a negative association.
+- This suggests that dissatisfied employees may write more detailed narratives, determined to share their unhappiness with the firm.
+- Therefore, review length may also reflect the intensity of workplace dissatisfaction.
+- This is significant because text-based methods may be influenced by the greater detail contained in more negative reviews.
+
+```{python}
+interesting_cols = [
+    "work_life_balance",
+    "culture_values",
+    "career_opp",
+    "comp_benefits",
+    "diversity_inclusion",
+    "senior_mgmt"
+]
+
+# top 10 most reviewed firms
+top_firms = reviews["firm"].value_counts().head(10).index
+
+# average sub-ratings for those firms
+company_means = reviews[reviews["firm"].isin(top_firms)].groupby("firm")[interesting_cols].mean()
+
+# plot
+fig, ax = plt.subplots(figsize=(12, 7))
+im = ax.imshow(company_means)
+
+ax.set_xticks(range(len(interesting_cols)))
+ax.set_xticklabels(["Work life\nbalance", "Culture\nvalues", "Career\nopportunities", "Compensation\nand benefits", "Diversity\ninclusion", "Senior\nmanagement"
+                    ], rotation=50, ha="right")
+
+ax.set_yticks(range(len(company_means.index)))
+ax.set_yticklabels(company_means.index)
+
+ax.set_title("Sub-ratings vary across the most reviewed employers")
+ax.set_xlabel("Sub-rating dimension")
+ax.set_ylabel("Firm")
+
+plt.colorbar(im, ax=ax)
+plt.tight_layout()
+plt.show()
+```
+
+The heatmap above reveals:
+- Across the largest employers, employee experience is somewhat varied but some important patterns stick out.
+- Senior management appears to be a major concern across all firms, even where other scores are positive.
+- This suggests that employees have serious lack of confidence in organisational leadership.
+
+### **Missingness**
+
+We assess missingness across all variables in the Glassdoor dataset by calculating both the number and percentage of missing values in each column. This showed that missingness was concentrated in a limited number of variables, while the main text columns (i.e. `pros` and `cons`) used for analysis were almost fully complete. 
+
+**Missingness Mechanism:**
+The missingness matrix suggests that missing data are concentrated in a subset of variables. However, this pattern does not appear fully consistent with strict MCAR, because missingness does have an evident structure where missingness is clustered across related variable i.e. variables which ask you to provide a numeric score. 
+
+Instead, it is more likely to suggest a MAR mechanism, in which missingness depends on the observed variables, and there is a systematic reason behind it. In this case, it may be that variables which ask you to provide a numeric score are an optional field to fill out on Glassdoors. However, it is important to note that the matrix is descriptive rather than diagnostic, and MNAR cannot be assessed directly from this alone. There may be a case of MNAR, e.g. some reviewers ommitting certain fields because they were uncertain or afraid to provide negative comments, but this remains speculative thus we cannot conclude MNAR.
+
+For the purposes of this analysis, the implication is that missingness is concentrated mainly in the supplementary numeric rating variables rather than in the main review text. Rows cannot be dropped as MCAR is not the mechanism at place, therefore we will address the missingness for the numeric variables through model-based imputation.
+
+```{python}
+if MSNO_AVAILABLE:
+    fig, ax = plt.subplots(figsize=(16, 6))
+    msno.matrix(reviews, ax=ax, sparkline=False, fontsize=7)
+    ax.set_title("Missingness matrix — full dataset  (white = missing value)", fontsize=12, pad=12)
+    plt.tight_layout()
+    plt.show()
+```
+
+```{python}
+# Keep only the columns that have at least some missing values
+AUDIT_COLS = [col for col in reviews.columns if reviews[col].isna().any()]
+
+missing_summary = pd.DataFrame({
+    "n_missing": reviews[AUDIT_COLS].isna().sum(),
+    "pct_missing": reviews[AUDIT_COLS].isna().mean().mul(100).round(3)
+}).sort_values("pct_missing", ascending=False)
+
+print("=== Missingness rates ===")
+print(missing_summary.to_string())
+print()
+```
+
+## **Natural Language Processing (NLP)**
+
+In this section, we transform the textual data by natural language processing (NLP). This prepares the corpus for unsupervised learning by transforming the raw text into something a model can understand. 
+
+### **Sampling the Dataset:**
+
+Because the Glassdoor dataset contains more than N > 800,000 reviews, I used a reproducible simple random sample where n = reviews for the remaining preprocessing and analysis. This was done to reduce computational cost since preprocessing, clustering, and anomaly detection on the full dataset would be expensive and time-consuming. A simple random sample (SRS) is an appropriate probability sampling technique to implement because the aim is to identify the broad recurring review patterns and unusual cases in the data as a whole, rather than to estimate subgroup-specific effects which is where stratified sampling would be used instead. Simple random sampling us defined as  each observation in the population having an equal probability of being selected, and the sample is drawn purely at random. We will implement sampling without replacement (SRS WOR), so that once a review is selected, it cannot be selected again.
+
+**Advantages of Simple Random Sampling:**
+- SRS has strong external validity, allowing us to generalise our results from the sample to the entire population being studied. [(Moss, Rosenzweig, and Litman, n.d.)](https://www.cloudresearch.com/resources/guides/sampling/pros-cons-of-different-sampling-methods/)
+- Improves speed and efficiency of analysis.
+- Scheme for selecting sampling determined by objective protocols, and not up to subjective choice which may reduce the biasing effect of sampling.
+
+
+**Limitations of Simple Random Sampling:**
+- May underrepresent rare firms, niche job roles, unusual locations, or less common forms of employee experience. Thus, some anomalies may be missed than if we were to analyse the entire dataset.
+- SRS could have a lot of variability because all units have an equal probability of being selected. (Moustaki, 2025) In the analysis, this could make the clustering results somewhat sensitive to the particular reviews included in the sample, especially for smaller or less common review types.
+
+**How we choose the value for n, the sample size:**
+I use a random sample of `n=20,000`reviews in order to keep the analysis computationally manageable while still retaining enough variation in employee narratives for clustering and anomaly detection. The sample is drawn with `random_state=42` to ensure reproducibility. This matters because, without a fixed random state, the sampled reviews — and therefore the resulting clusters and anomalies — could differ across runs, making the analysis harder to reproduce consistently.
+
+```{python}
+reviews_sample = reviews.sample(n=20000, random_state=42).copy()
+
+reviews_sample.shape
+```
+
+### **Data Cleaning & Imputation:**
+
+We drop the `diversity_inclusion` column has it has 83% missingness, which is too excessive to be impute. We impute with a model-based `BayesianRidge` because it prioritises imputing values that are the most plausible based on the existing observed values, rather than maximising predictive accuracy. 
+
+```{python}
+reviews_sample = reviews_sample.drop(columns=["diversity_inclusion"]).copy()
+```
+
+```{python}
+numeric_cols = reviews_sample.select_dtypes(include=["number"]).columns.tolist()
+X_numeric = reviews_sample[numeric_cols].copy()
+
+numeric_transformer = Pipeline([
+    ("imputer", IterativeImputer(
+        estimator=BayesianRidge(),
+        max_iter=10,
+        random_state=SEED,
+        verbose=0
+    )),
+])
+
+reviews_numeric_processed = numeric_transformer.fit_transform(reviews_sample[numeric_cols])
+
+reviews_sample[numeric_cols] = reviews_numeric_processed
+
+print("Imputation complete.")
+print(f"Any NaN remaining in numeric features: {reviews_sample[numeric_cols].isna().any().any()}")
+```
+
+We check how many rows are dropped if the document contains nothing in the `pros` or `cons` text field. Fortunately no rows are dropped.
+
+```{python}
+n_before = len(reviews_sample)
+
+reviews_sample = reviews_sample[reviews_sample["pros"].notna() | reviews_sample["cons"].notna()].copy()
+
+n_after = len(reviews_sample)
+
+print(f"Rows before dropping both-missing text rows: {n_before}")
+print(f"Rows after dropping both-missing text rows:  {n_after}")
+print(f"Rows dropped: {n_before - n_after}")
+```
+
+We combine the `pros` and `cons` text fields into a single field named `full_review` and prepare it for NLP.
+
+```{python}
+reviews_sample["pros"] = reviews_sample["pros"].fillna("")
+reviews_sample["cons"] = reviews_sample["cons"].fillna("")
+
+reviews_sample["full_review"] = (
+    reviews_sample["pros"].astype(str).str.strip() + " " +
+    reviews_sample["cons"].astype(str).str.strip()
+).str.strip()
+```
+
+```{python}
+reviews_sample[["pros", "cons", "full_review"]].head()
+```
+
+### **Reviewing Sample Language Processing Pipeline:**
+
+On the sample text below, we apply lemmatisation rather than stemming when preprocessing the Glassdoor job reviews documents. This is particularly appropriate for this dataset because employee reviews are short, informal, and highly repetitive, with similar workplace concerns often expressed through slightly different word forms such as work, worked, working, or benefit and benefits. Lemmatisation helps consolidate these words into their base forms, preserving the meaningful vocabulary to ensure that the analysis remains interpretable and linguistically correct. 
+
+This matters in the context of Glassdoor job reviews because the aim is not only to group reviews computationally, but also to explain what those groupings reveal about how employees describe workplace experience. A more rigid stemming approach could collapse words into unnatural forms that are harder to interpret when identifying recurring narratives around management, pay, workload, culture, or career progression. Lemmatisation therefore provides a better balance between preprocessing and interpretability for this type of employee review data.
+
+```{python}
+sample_text = reviews_sample["full_review"].iloc[0]
+
+print("=== Raw text (one Glassdoor review, first 1,000 characters) ===")
+print()
+print(sample_text)
+print()
+print("─" * 70)
+print()
+
+doc = nlp(sample_text)
+
+raw_tokens = [t.text for t in doc]
+
+clean_tokens = [
+    t.text.lower() for t in doc
+    if not t.is_stop and not t.is_punct
+    and not t.is_space and len(t.text) > 1
+]
+
+lemma_tokens = [
+    t.lemma_.lower() for t in doc
+    if not t.is_stop and not t.is_punct
+    and not t.is_space and len(t.lemma_) > 1
+]
+
+print(f'{"":30s}  {"Total tokens":>14}  {"Unique tokens":>14}')
+print(f'{"─"*70}')
+print(f'{"Raw":30s}  {len(raw_tokens):>14,}  {len(set(raw_tokens)):>14,}')
+print(f'{"After stopword removal":30s}  {len(clean_tokens):>14,}  {len(set(clean_tokens)):>14,}')
+print(f'{"After lemmatisation":30s}  {len(lemma_tokens):>14,}  {len(set(lemma_tokens)):>14,}')
+print()
+
+# Most frequent raw tokens — motivates stopword removal
+raw_freq = Counter(t.lower() for t in raw_tokens)
+print("Most frequent raw tokens (this is the problem stopwords solve):")
+print(raw_freq.most_common(10))
+print()
+
+# Most frequent after cleaning — before lemmatisation
+clean_freq = Counter(clean_tokens)
+print("Most frequent after stopword removal (before lemmatisation):")
+print(clean_freq.most_common(10))
+print()
+
+# Most frequent after lemmatisation
+lemma_freq = Counter(lemma_tokens)
+print("Most frequent after lemmatisation:")
+print(lemma_freq.most_common(10))
+print()
+
+print("Example: how lemmatisation reduces vocabulary")
+examples = ["worked", "working", "works", "manager", "managers", "hours", "hour", "benefits", "benefit"]
+for w in examples:
+    doc_w = nlp(w)
+    print(f'  {w:15s}  ->  {doc_w[0].lemma_.lower()}')
+```
+
+### **Choosing Domain-Specific Stopwords:**
+
+We must introduce a small number of domain-specific stopwords to remove generic platform language that would otherwise dominate the matrix. The goal is to preserve substantively meaningful vocabulary while reducing noise, so that later clustering and anomaly detection reflect recurring themes in the documents. We choose these using domain knowledge and observing the most common non-spaCy words to select them.
+
+```{python}
+for i, text in reviews_sample["full_review"].head(5).items():
+    print(f"\nRow {i}:")
+    print(text)
+```
+
+```{python}
+# show which non-spacy stopword raw terms dominate petition text 
+all_raw_tokens = []
+for text in reviews_sample["full_review"]:
+    all_raw_tokens.extend([t.text.lower() for t in nlp(text[:5000])
+        if not t.is_space and not t.is_punct and not t.is_stop])
+
+raw_freq = Counter(all_raw_tokens)
+top_raw = raw_freq.most_common(50)
+
+print("Top 50 non-stopword raw tokens in reviews:")
+print(pd.DataFrame(top_raw, columns=["term", "raw_frequency"]).to_string(index=False))
+```
+
+We remove company, job, and workplace because they are generic words for this domain that appear across many reviews but do little to distinguish specific workplace themes. Excluding them helps similarity and anomaly detection focus on more informative terms such as management, pay, culture, and work life balance. We do not remove adjectives such as good and great because they remain informative about evaluative tone.
+
+### **Final Text Language Preprocessing Pipeline:**
+
+Below we define the final NLP pipeline which includes tokenisation, lemmatisation, and stopword removal. 
+
+```{python}
+# ── Full preprocessing pipeline ────────────────────────────────────────────────
+
+GLASSDOOR_STOPWORDS = {
+    "glassdoor", "review", "reviews", "company", "employee", "employer", "job", "workplace"
+}
+
+for w in GLASSDOOR_STOPWORDS:
+    nlp.vocab[w].is_stop = True
+
+def preprocess_reviews(text):
+    doc = nlp(text[:500_000]) 
+    tokens = [
+        t.lemma_.lower()
+        for t in doc
+        if not t.is_stop
+        and not t.is_punct
+        and not t.is_space
+        and not t.like_num
+        and len(t.lemma_) > 2
+        and t.text.lower() not in GLASSDOOR_STOPWORDS
+        and t.lemma_.lower() not in GLASSDOOR_STOPWORDS
+    ]
+    return " ".join(tokens)
+
+print("Preprocessing all Glassdoor job reviews...")
+reviews_sample["review_text_clean"] = [
+    preprocess_reviews(t) for t in tqdm(reviews_sample["full_review"], total=len(reviews_sample))
+]
+print("Done.")
+```
+
+```{python}
+# ── Show the problem stopwords solve ───────────────────────────────────────────
+
+# Compute token frequencies across the full corpus
+# BEFORE stopword removal, to show what dominates raw text
+
+all_raw_tokens = []
+for text in reviews_sample["full_review"]:
+    all_raw_tokens.extend([t.text.lower() for t in nlp(text[:5000])
+        if not t.is_space and not t.is_punct])
+
+raw_freq = Counter(all_raw_tokens)
+top_raw = raw_freq.most_common(30)
+
+# Split into stopwords vs content words
+default_stops = [w for w, c in top_raw if nlp.vocab[w].is_stop 
+                 and w not in GLASSDOOR_STOPWORDS]
+
+domain_stops = [w for w, c in top_raw if w in GLASSDOOR_STOPWORDS]
+
+content_words = [w for w, c in top_raw if not nlp.vocab[w].is_stop 
+                 and w not in GLASSDOOR_STOPWORDS]
+
+fig, axes = plt.subplots(1, 2, figsize=(16, 5))
+
+# Left: top 30 raw tokens coloured by type
+words = [w for w, c in top_raw]
+counts = [c for w, c in top_raw]
+colours = [
+    "#aab7b8" if w in default_stops
+    else "#922b21" if w in domain_stops
+    else "#1a5276"
+    for w in words
+]
+
+axes[0].barh(words[::-1], counts[::-1], color=colours[::-1])
+axes[0].set_xlabel("Token frequency (across all reviews, first 5k chars each)")
+axes[0].set_title("Top 30 tokens before stopword removal")
+
+axes[0].legend(handles=[
+    Patch(color="#aab7b8", label="Default stopword"),
+    Patch(color="#922b21", label="Domain stopword"),
+    Patch(color="#1a5276", label="Content word (kept)")
+], fontsize=8, loc="lower right")
+
+# ── Word cloud BEFORE stopword removal ──────────────────────────────────────────
+wc_before = WordCloud(
+    width=700,
+    height=400,
+    background_color="white",
+    max_words=80,
+    colormap="Reds"
+).generate(" ".join(all_raw_tokens))
+
+axes[1].imshow(wc_before, interpolation="bilinear")
+axes[1].axis("off")
+axes[1].set_title("Word cloud before stopword removal\n(dominated by generic review language)")
+
+plt.suptitle("Why stopwords matter: what dominates raw Glassdoor review text",
+             y=1.02, fontsize=12)
+plt.tight_layout()
+plt.show()
+
+# ── Word cloud AFTER stopword removal ──────────────────────────────────────────
+all_clean_tokens = [t for t in all_raw_tokens if not nlp.vocab[t].is_stop]
+
+wc_after = WordCloud(
+    width=1000,
+    height=400,
+    background_color="white",
+    max_words=80,
+    colormap="Blues"
+).generate(" ".join(all_clean_tokens))
+
+fig, ax = plt.subplots(figsize=(14, 4))
+ax.imshow(wc_after, interpolation="bilinear")
+ax.axis("off")
+ax.set_title("Word cloud after stopword removal — workplace content emerges",
+             fontsize=11)
+plt.tight_layout()
+plt.show()
+
+print(f'Default spaCy stopwords:  {sum(1 for lex in nlp.vocab if lex.is_stop and lex.text not in GLASSDOOR_STOPWORDS):,}')
+print(f'Domain additions:         {len(GLASSDOOR_STOPWORDS)}')
+print()
+print(f'Domain stopwords added: {sorted(GLASSDOOR_STOPWORDS)}')
+```
+
+The comparison between the raw and post-stopword word clouds shows that preprocessing is doing what it should. Before stopword removal, the Glassdoor sample is dominated by a mixture of default words such as “to”, “and”, and “the” alongside generic review platform language such as “company”, “job”, and “employee”. These words are very frequent, but they do little to distinguish one type of workplace experience from another, so leaving them in would make later clustering and anomaly detection less informative.
+
+After stopword removal, more substantive workplace content becomes visible. Terms such as “work”, “life,” “balance”, “management”, “pay”, “training”, “culture”, “staff”, and “support” become much more prominent, suggesting that the underlying review narratives are structured around a relatively stable set of recurring concerns.
+
+At the same time, the cleaned word cloud shows that some very common workplace terms still dominate the data, especially “people” and “work”. We retain these for now because they still appear substantively meaningful in the Glassdoor context and may contribute to distinguishing broad review types such as "good people" and "bad people". Overall, the figures above support the decision to use a limited set of domain-specific stopwords as the preprocessing removes obvious noise while preserving the vocabulary most relevant to investigating employee experience.
+
+```{python}
+reviews_sample[["full_review", "review_text_clean"]].head(10)
+```
+
+## **Creating TF-IDF Document-Term Matrix (DTM)**
+
+After preprocessing, the review text still exists as strings and therefore cannot yet be used directly in clustering or anomaly detection. The next step is to convert each review into a numerical representation by constructing a document-term matrix (DTM). We focus on TF-IDF because it downweights very common terms and gives more weight to words and phrases that are more distinctive to particular reviews, making it better suited to identifying meaningful similarity and unusual cases in the data.
+
+**We define the following key parameters:**
+- `ngram_range=(1,2)`: We include both single tokens (unigrams) and pairs of consecutive tokens (bigrams). This is useful in the Glassdoor context because important workplace concepts are often expressed as bigrams, such as work life, life balance, senior management, or long hours, which are more informative together than as isolated tokens.
+- `min_df=5`: so that terms must appear in at least five reviews to be considered. In a sample of this size, terms occurring only once or a handful of times are unlikely to represent recurring patterns and are more likely to reflect typos or one-off phrases.
+- `max_features=8000`: We cap the vocabulary at 8,000 features to keep the DTM computationally manageable while still preserving a broad range of meaningful workplace vocabulary.
+
+```{python}
+# ── Build count matrix and TF-IDF matrix ──────────────────────────────────────
+
+count_vec = CountVectorizer(ngram_range=(1, 2), min_df=5, max_features=8000)
+X_count   = count_vec.fit_transform(reviews_sample['review_text_clean'])
+
+tfidf_vec = TfidfVectorizer(ngram_range=(1, 2), min_df=5, max_features=8000)
+X_tfidf   = tfidf_vec.fit_transform(reviews_sample['review_text_clean'])
+
+vocab       = tfidf_vec.get_feature_names_out()
+count_vocab = count_vec.get_feature_names_out()
+
+print(f'Matrix shape:  {X_tfidf.shape[0]} documents × {X_tfidf.shape[1]} features')
+print(f'Sparsity:      {1 - X_tfidf.nnz/(X_tfidf.shape[0]*X_tfidf.shape[1]):.1%} of cells are zero')
+print()
+
+# ── Compare one row across the three representations ──────────────────────────
+# Pick a single document and show the same row as raw count, TF, and TF-IDF.
+# This makes the effect of each weighting scheme concrete.
+
+doc_idx = reviews_sample.index[0]
+row_pos = reviews_sample.index.get_loc(doc_idx)
+
+# Raw counts for this document
+row_count = X_count[row_pos]
+count_arr = row_count.toarray().flatten()
+
+# Term frequency (raw count / total tokens in document)
+total_tokens = count_arr.sum()
+tf_arr       = count_arr / total_tokens if total_tokens > 0 else count_arr
+
+# TF-IDF
+row_tfidf = X_tfidf[row_pos].toarray().flatten()
+
+# Show top 10 tokens under each weighting scheme
+n_top = 10
+top_count = pd.Series(count_arr, index=count_vocab).nlargest(n_top)
+top_tf    = pd.Series(tf_arr,    index=count_vocab).nlargest(n_top)
+top_tfidf = pd.Series(row_tfidf, index=vocab      ).nlargest(n_top)
+
+print(f'Top {n_top} tokens for one Glassdoor review under each weighting scheme:')
+print()
+print(f'{"Raw count":<35}  {"Term frequency":<35}  {"TF-IDF"}')
+print('─' * 105)
+for i in range(n_top):
+    c = f'{top_count.index[i]} ({top_count.iloc[i]:.0f})'
+    t = f'{top_tf.index[i]} ({top_tf.iloc[i]:.4f})'
+    d = f'{top_tfidf.index[i]} ({top_tfidf.iloc[i]:.4f})'
+    print(f'{c:<35}  {t:<35}  {d}')
+
+print()
+```
+
+The sparsity figure is very high, where 99.8% of cells are zero which is exactly what we would expect in a large review dataset represented with TF-IDF. Looking at the three columns, we can see that raw count and term frequency produce almost identical rankings because the document is extremely short and each retained term appears only once. As a result, both representations simply reflect which words are present, without distinguishing between words that are common across the data and words that are more specific to this particular review.
+
+The TF-IDF changes the ranking with words such as culture pay, good working, and working environment coming to the top because they are relatively distinctive to this review compared with the wider data, whereas single generic terms such as pay, culture, or environment receive lower weights. Therefore, the TF-IDF reduces the influence of terms that appear broadly across many reviews and instead give more emphasis to words that better characterise the content of one specific document. This will be more helpful for clustering similar reviews and identifying the anomalies. 
+
+## **Similarity: K-Medoids Clustering Using Cosine Distance**
+
+In this section of the analysis, similarity refers to the extent to which Glassdoor reviews resemble one another in the pattern of language used to describe workplace experience. Two reviews are treated as similar not because they are the same length or tone, but because they emphasise similar issues, such as management, pay, benefits, or work-life balance. This is appropriate for the Glassdoor dataset because the reviews are short, user-generated texts in which comparable experiences are often expressed through overlapping vocabulary.
+
+An initial method considered for this task was spherical K-means. Spherical K-means is a variant of K-means designed for data where direction matters more than magnitude. Rather than grouping observations based on Euclidean distance, it clusters documents according to the similarity of their vector orientation, which makes it especially suitable for TF-IDF text data and high-demensional text data. [(Govindaraj, 2025)](https://medium.com/@govindarajpriyanthan/clustering-in-high-dimensional-space-building-and-evaluating-a-custom-k-means-algorithm-49802d63a6fc) At the end of the W08 lecture notebook, I noted the point that cosine distance is often more appropriate for text data than the standard Euclidean distance, since for documents the semantic direction and pattern of term usage matters more than the raw vector magnitude. [(Krantz and Jonker, n.d.)](https://www.ibm.com/think/topics/cosine-similarity) This is especially relevant here because Glassdoor reviews vary in length, but two reviews may still be substantively similar if they discuss the same workplace themes.
+
+However, I did not implement a full custom spherical K-means algorithm in the final analysis. Although conceptually appealing, it added unnecessary complexity for the purposes of this report. Instead, I use **K-medoids with cosine distance**, which preserves the same core logic as a custom spherical K-means algorithm as discussed above which uses cosine distance so that reviews are grouped according to the similarity of their term-use patterns rather than their absolute size. Therefore, it can be said that similarity is operationalised using K-medoids clustering with cosine distance. K-medoids addresses some of the limitations of standard K-means clustering and enables you to specify other distance metrics than the euclidean distance, including the cosine distance. This is the most signficant advatange of employing K-medoids clustering here. 
+
+**K-medoids has additional advantages in the context of Glassdoor job reviews data:**
+- Unlike K-means, K-medoids represents each cluster with a real observed review rather than a synthetic centroid, which improves interpretability. 
+- Because medoids are actual observations, the method is generally more robust to outliers than K-means. 
+
+Because the dataset is relatively large, we specify the parameter `method="alternate"` rather than `method='pam'` within K-medoids. Using `alternate` is faster, whereas `pam` is more accurate, making `alternate` the more efficient option when speed is a concern due to the high number of documents. [(skicit-learn-extra, n.d.)](https://scikit-learn-extra.readthedocs.io/en/stable/generated/sklearn_extra.cluster.KMedoids.html) At the same time, K-medoids remains computationally heavier than K-means, so this choice reflects a trade-off between interpretability, cosine distances, and computational cost.
+
+### **Define the K-Medoids Clustering Algorithm:**
+
+As we have not chosen `k` yet, we use an arbitrary value of `k=4` to explore the clusters produced.
+
+```{python}
+D = pairwise_distances(X_tfidf, metric="cosine")
+
+km_med = kmedoids.KMedoids(n_clusters=4, method="alternate", random_state=SEED)
+
+km_med.fit(D)
+reviews_sample["cluster_kmed"] = km_med.labels_
+
+print("K-Medoids — the 4 medoid reviews (actual observations):")
+for c, medoid_idx in enumerate(km_med.medoid_indices_):
+    row = reviews_sample.iloc[medoid_idx]
+    print(f"\nCluster {c}:")
+    print(row["full_review"][:500])
+
+print("\nK-Medoids cluster sizes:")
+print(reviews_sample["cluster_kmed"].value_counts().sort_index().to_string())
+```
+
+The K-medoids clusters are somewhat uneven in size, with cluster 2 containing a much larger share of reviews than the others. This suggests that some workplace narratives are more common and generic across the dataset, while others are more specific and less prevalent. This will influence our interpretation later. 
+
+### **Choosing a value for K and Final Fitting:**
+
+Next, we observe four scoring metrics to support our choosing of the final value for `k`, the number of clusters.  
+
+```{python}
+# Subsample for selecting k
+sample_n = 2500
+sample_idx = np.random.choice(X_tfidf.shape[0], size=sample_n, replace=False)
+X_k = X_tfidf[sample_idx]
+
+# convert only the subsample to array
+X_k_array = X_k.toarray()
+
+k_range = range(2, 13)
+wcss, sil_scores, ch_scores, db_scores = [], [], [], []
+
+for k in k_range:
+    kmed = kmedoids.KMedoids(n_clusters=k, metric="cosine", method="alternate", init="build", max_iter=300, random_state=SEED)
+    labels = kmed.fit_predict(X_k_array)
+    
+    wcss.append(kmed.inertia_)
+    sil_scores.append(silhouette_score(X_k_array, labels, metric="cosine", sample_size=min(2000, len(X_k_array)), random_state=SEED))
+    ch_scores.append(calinski_harabasz_score(X_k_array, labels))
+    db_scores.append(davies_bouldin_score(X_k_array, labels))
+
+# 4) Plot
+fig, axes = plt.subplots(2, 2, figsize=(14, 8))
+
+axes[0,0].plot(list(k_range), wcss, "bo-", linewidth=2, markersize=7)
+axes[0,0].set_xlabel("k"); axes[0,0].set_ylabel("WCSS")
+axes[0,0].set_title("Elbow method\nLook for the bend"); axes[0,0].grid(True, alpha=0.3)
+if KNEED_AVAILABLE:
+    kl = KneeLocator(list(k_range), wcss, curve="convex", direction="decreasing")
+    if kl.knee:
+        axes[0,0].axvline(kl.knee, color="red", linestyle="--", label=f"Knee = {kl.knee}")
+        axes[0,0].legend()
+
+best_k_sil = list(k_range)[np.argmax(sil_scores)]
+axes[0,1].plot(list(k_range), sil_scores, "go-", linewidth=2, markersize=7)
+axes[0,1].axvline(best_k_sil, color="red", linestyle="--", label=f"Best k = {best_k_sil}")
+axes[0,1].set_xlabel("k"); axes[0,1].set_ylabel("Silhouette score")
+axes[0,1].set_title("Silhouette score\nHigher = better"); axes[0,1].legend()
+axes[0,1].grid(True, alpha=0.3)
+
+best_k_ch = list(k_range)[np.argmax(ch_scores)]
+axes[1,0].plot(list(k_range), ch_scores, "ro-", linewidth=2, markersize=7)
+axes[1,0].axvline(best_k_ch, color="red", linestyle="--", label=f"Best k = {best_k_ch}")
+axes[1,0].set_xlabel("k"); axes[1,0].set_ylabel("Calinski-Harabasz")
+axes[1,0].set_title("Calinski-Harabasz\nHigher = better"); axes[1,0].legend()
+axes[1,0].grid(True, alpha=0.3)
+
+best_k_db = list(k_range)[np.argmin(db_scores)]
+axes[1,1].plot(list(k_range), db_scores, "mo-", linewidth=2, markersize=7)
+axes[1,1].axvline(best_k_db, color="red", linestyle="--", label=f"Best k = {best_k_db}")
+axes[1,1].set_xlabel("k"); axes[1,1].set_ylabel("Davies-Bouldin (lower = better)")
+axes[1,1].set_title("Davies-Bouldin\nLower = better"); axes[1,1].legend()
+axes[1,1].grid(True, alpha=0.3)
+
+plt.suptitle("Choosing k for K-medoids on a TF-IDF subsample", y=1.01, fontsize=13)
+plt.tight_layout(); plt.show()
+
+print(f"WCSS best k:       {kl.knee}")
+print(f"Silhouette best k: {best_k_sil}")
+print(f"CH best k:         {best_k_ch}")
+print(f"DB best k:         {best_k_db}")
+```
+
+The four internal validation metrics do not point to a single identical value of k, but they do suggest a sensible range. The elbow method  selects `k=6`. By contrast, Calinski–Harabasz prefers `k=2`, which is consistent with its tendency to favour smaller numbers of broader clusters. The Silhouette Score favours `k=12`. These results suggest that neither the very extreme values of either `k=2` or `k=12` are as viable as selecting `k=5`, as this is the majority value out of the four methods, including the silhouette score. Due to these conflicting scores,, we use the metrics to identify a plausible range and then prioritise interpretability. We choose `k=6` to provide a stronger balance between separation and substantive usefulness than either very strict or excessively fragmented clusters. This is appropriate because Glassdoor reviews are expected to contain overlapping rather than sharply separated workplace narratives.
+
+We now fit our final K-medoids clustering with `k=6`, and observe a silhouette diagram to evaluate how well each observation fits its assigned cluster.
+
+```{python}
+k_final = 6
+
+kmed_final = kmedoids.KMedoids(
+    n_clusters=k_final,
+    metric="cosine",
+    method="alternate",
+    init="build",
+    max_iter=300,
+    random_state=SEED
+)
+
+labels_kmed = kmed_final.fit_predict(X_tfidf)
+
+reviews_sample["cluster_kmed"] = kmed_final.fit_predict(X_tfidf)
+
+sil_vals = silhouette_samples(X_tfidf, labels_kmed, metric="cosine")
+
+reviews_sample["sil_values"] = sil_vals
+
+fig, ax = plt.subplots(figsize=(8, 5))
+
+palette = plt.cm.nipy_spectral(np.linspace(0, 1, k_final))
+y_ticks, y_lower = {}, 10
+for i, color in enumerate(palette):
+    c_vals = np.sort(sil_vals[labels_kmed == i])
+    y_upper = y_lower + len(c_vals)
+    ax.fill_betweenx(np.arange(y_lower, y_upper), 0, c_vals, alpha=0.7, color=color)
+    y_ticks[y_lower + 0.5 * len(c_vals)] = str(i)
+    y_lower = y_upper + 10
+
+ax.set_yticks(list(y_ticks.keys()))
+ax.set_yticklabels(list(y_ticks.values()))
+ax.axvline(sil_vals.mean(), color="red", linestyle="--",
+    label=f"Mean = {sil_vals.mean():.3f}"
+)
+
+ax.set_xlabel("Silhouette coefficient")
+ax.set_ylabel("Cluster")
+ax.set_title(f"Silhouette diagram for K-medoids (k = {k_final})")
+ax.legend()
+
+plt.tight_layout()
+plt.show()
+```
+
+The `k=6` cluster solution is only weakly separated, as shown by the low average silhouette score. This suggests that Glassdoor reviews do not fall into sharply distinct categories, but instead reflect overlapping workplace narratives.
+
+Despite this weak separation, we retain 6 clusters because it provides the most useful balance between internal validation and substantive interpretability. This is also consistent with the nature of the Glassdoor data: workplace experiences are typically described through overlapping themes such as management, pay, work-life balance, progression, and culture, rather than through cleanly distinct categories. A 6 cluster solution is therefore better suited to distinguishing recurring review narratives without collapsing them into overly broad groups.
+
+A `k=12` cluster solution was also considered, since the Calinski-Harabasz metric preferred this. However, the silhouette diagram for 12 clusters shows only a very small improvement over the 5 cluster solution: the mean silhouette increases only slightly, from about `0.008` to about `0.011`, and remains extremely low overall. This indicates that increasing the number of clusters does not uncover a clearly better underlying structure in the data.
+
+For that reason, I do not treat more or less clusters as the better final solution. The slight improvement is outweighed by the fact that 12 clusters would fragment the review data into smaller and likely less interpretable groups. Given the nature of Glassdoor reviews, a larger k is likely to split broad workplace themes into narrower variants that are harder to distinguish meaningfully, for example separating slightly different versions of mixed positive reviews. I therefore retain 6 clusters, since this solution is supported by both the elbow method and the silhouette score, while also offering more interpretability.
+
+### **Evaluation and Interpretations:**
+
+Now we observe the cluster profiles and make our evaluations and interpertations about the clustering solution. 
+
+As we can see below in the `cluster_summary`, cluster sizes are uneven, suggesting that some review styles are much more common than others. The variation in mean silhouette score across clusters indicates that some clusters are more coherent and internally well-matched than others. The most coherent clusters may be more defensible as distinct review types, however the weakest clusters should be interpreted more cautiously.
+
+```{python}
+cluster_summary = (
+    reviews_sample.groupby("cluster_kmed")
+    .agg(
+        n_obs=("cluster_kmed", "size"),
+        mean_silhouette=("sil_values", "mean")
+    )
+    .reset_index()
+)
+
+print("Cluster mean silhouette score and size:")
+cluster_summary.sort_values("mean_silhouette", ascending=False)
+```
+
+Now we observe the numeric `profile` table. The clusters differ not only in textual content but also in their average workplace ratings. This supports the  validity of the similarity analysis; clusters are not arbitrary groupings of words, but correspond to different workplace narrative profiles. In particular, some clusters combine stronger culture and career ratings, while others show more muted or mixed evaluations. Cluster 5 appears to demonstrate the most negative workplace narrative and environemnt evidently by its lowest numeric scores. 
+
+```{python}
+NUMERIC_FEATURES = [
+    "overall_rating",
+    "work_life_balance",
+    "culture_values",
+    "career_opp",
+    "comp_benefits",
+    "senior_mgmt"
+]
+
+# Keep only those that actually exist in your dataframe
+NUMERIC_FEATURES = [col for col in NUMERIC_FEATURES if col in reviews_sample.columns]
+
+profile = reviews_sample.groupby("cluster_kmed")[NUMERIC_FEATURES].mean().round(2).reset_index()
+
+print("Cluster mean feature values:")
+profile
+```
+
+To interpret the clusters, we examine the reviews closest to each medoid, since these provide concrete examples of the type of review best represented by each cluster.
+
+1. **Cluster 0: Broadly positive evaluations with limited criticism.**  
+This cluster groups together reviews that combine several positive workplace features, including work-life balance, culture, and pay. The nearest reviews repeatedly mention multiple positive aspects at once, while any criticism remains relatively minor. This suggests the cluster captures broadly satisfied employees describing a generally attractive work package rather than one single issue.
+
+2. **Cluster 1: Supportive colleagues trade-off by long hours.**  
+This is one of the clearest clusters. Reviews closest to the medoid repeatedly emphasise positive relationships with colleagues, but pair this with the recurring drawback of long hours. The cluster therefore appears to represent a specific trade-off between strong team culture and demanding workload.
+
+3. **Cluster 2: Work-life balance reviews.**  
+This cluster is dominated by repeated references to work-life balance, sometimes with almost no additional detail. Compared with the other clusters, it appears more narrowly focused on a single workplace dimension. This suggests that work-life balance is an especially salient theme in the review corpus.
+
+4. **Cluster 3: Short generic praise.**  
+This cluster contains very brief, highly positive reviews such as “It is a good company” or “Best company you will ever work with,” often with little substantive detail. Rather than capturing a specific topic, this cluster seems to reflect a common review style which is short, generic praise.
+
+5. **Cluster 4: Positive workplace assessments with some dissatisfaction.**  
+Reviews in this cluster are generally favourable, often describing the company as a great place to work, but they also include clearer trade-offs than cluster 3, such as concerns about management or work-life balance. This suggests a more mixed form of positive evaluation, where praise is tempered by identifiable problems.
+
+6. **Cluster 5: Verbose and atypical reviews.**  
+This cluster is less coherent than the others. Its medoid is a long, highly detailed review discussing training, management support, career progression, benefits, and job satisfaction, while the nearest neighbouring reviews remain relatively far away. This suggests the cluster may be capturing unusually long or stylistically distinctive reviews rather than a single topic.
+
+```{python}
+for c, medoid_idx in enumerate(kmed_final.medoid_indices_):
+    
+    cluster_idx = np.where(reviews_sample["cluster_kmed"].values == c)[0]
+    cluster_distances = D[medoid_idx, cluster_idx]
+    top_3 = np.argsort(cluster_distances)[:3]
+    
+    print(f"\nCluster {c}")
+    print("-" * 70)
+    
+    for j in top_3:
+        i = cluster_idx[j]
+        print(f"Distance: {cluster_distances[j]:.4f}")
+        print(reviews_sample.iloc[i]["full_review"])
+        print()
+```
+
+Below, we observe a heatmap of the average workplace ratings by cluster. The heatmap makes it evident that clusters differ in their rating distribution, but senior management remains the weakest dimension across them all as observed in the exploratory data analysis earlier. This suggests that dissatisfaction with leadership is a recurring feature of reviews, even where other aspects of work are evaluated more positively. The similarity clusters therefore capture different mixtures of workplace satisfaction rather than a simple positive–negative divide.
+
+```{python}
+df = reviews_sample.groupby("cluster_kmed")[["overall_rating", "work_life_balance", "culture_values", "career_opp", "comp_benefits", "senior_mgmt"]
+                                                 ].mean().round(2)
+
+fig, ax = plt.subplots(figsize=(10, 4))
+im = ax.imshow(df, aspect="auto")
+
+ax.set_xticks(range(len(df.columns)))
+ax.set_xticklabels(["Overall\nrating", "Work-life\nbalance", "Culture\nvalues", "Career\nopportunities", "Compensation\nand benefits", "Senior\nmanagement"])
+ax.set_yticks(range(len(df.index)))
+ax.set_yticklabels(df.index)
+
+ax.set_title("Average workplace ratings by similarity-based review cluster")
+ax.set_xlabel("Rating dimension")
+ax.set_ylabel("Cluster")
+fig.suptitle("Across all similarity clusters, senior management receives the weakest ratings")
+
+plt.colorbar(im, ax=ax)
+plt.tight_layout()
+plt.show()
+```
+
+## **Anomaly Detection: Isolation Forest**
+
+To complement the similarity-based clustering completed above, we now identify the anomalous reviews in the Glassdoor dataset. Anomalous reviews are defined as those those that deviate from the dominant patterns in the corpus. For this, we employ **Isolation Forest**, which is well-suited to high-dimensional text data such as TF-IDF representations and scales efficiently to large datasets, like the Glassdoor dataset making it a highly suitable tool. Otherwise, with a too small dataset, the randomness may lead to unstable results [(Kpamegan, 2025)](https://medium.com/@falonnekpamegan/understanding-isolation-forest-for-anomaly-detection-c5b3ee6006ce). This method also supports high speed and efficiency. We also favour Isolation Forest over other methods due to its interpretable scores, which will be easiest to translate into stakeholder-ready insights. Isolation Forest isolates observations by partitioning the feature space, meaning that reviews requiring fewer splits to isolate are considered more anomalous. In this context, anomalous reviews are therefore defined as those that are structurally distinct in their language use compared to the majority of reviews. We set the contamination parameter to 5%, as we are going to assume that only a small share of reviews are genuinely unusual. 
+
+```{python}
+iso = IsolationForest(
+    n_estimators=200,
+    contamination=0.05,
+    max_samples="auto",
+    random_state=SEED
+)
+iso.fit(X_tfidf)
+
+# Binary labels: -1 = anomaly, 1 = normal
+iso_labels = iso.predict(X_tfidf)
+
+# Continuous anomaly scores: higher = more anomalous
+iso_scores = -iso.score_samples(X_tfidf)
+
+reviews_sample["iso_score"] = iso_scores
+reviews_sample["iso_outlier"] = iso_labels == -1
+
+n_iso = reviews_sample["iso_outlier"].sum()
+share_iso = n_iso / len(reviews_sample)
+
+print(f"Isolation Forest flagged {n_iso:,} reviews ({share_iso:.1%})")
+
+# Threshold corresponding to the contamination-based cutoff
+score_threshold = reviews_sample.loc[reviews_sample["iso_outlier"], "iso_score"].min()
+
+print(f"Lowest score among flagged anomalies: {score_threshold:.3f}")
+print(f"Mean anomaly score (all reviews): {iso_scores.mean():.3f}")
+print(f"Mean score among flagged anomalies: {reviews_sample.loc[reviews_sample['iso_outlier'], 'iso_score'].mean():.3f}")
+print(f"Mean score among non-flagged reviews: {reviews_sample.loc[~reviews_sample['iso_outlier'], 'iso_score'].mean():.3f}")
+```
+
+Below are the top 10 highest scoring anomalies detected by Isolation Forest. These reviews do not appear random. Instead, they seem to differ from the majority of the corpus in their structure and content. Many Glassdoor reviews are short and formulaic, typically listing one or two pros and cons. By contrast, several of the top anomalies appear more unusual because they are more detailed and specific to a particular workplace. For example, some reviews refer to highly specific organisational contexts such as stating "Big 4 on your resume" as something unique to firms like PwC. This suggests that in this dataset Isolation Forest is not simply identifying the “most negative” or “most positive” reviews. Rather, it is detecting reviews that are less typical in wording, level of detail, or narrative structure relative to the entire corpus.
+
+```{python}
+top_iso = (
+    reviews_sample.sort_values("iso_score", ascending=False)
+    .loc[:, [
+        "firm",
+        "job_title",
+        "overall_rating",
+        "full_review",
+        "iso_score",
+        "iso_outlier"
+    ]]
+    .head(10)
+)
+
+top_iso
+```
+
+To better understand what Isolation Forest identified as anomalous, we compare anomalous reviews with non-flagged reviews on both text length and numeric ratings. The clearest difference is review length: anomalous reviews are much longer on average (156.17 words) than non-anomalous reviews (29.24 words). This suggests that the model is strongly picking up the differences from the short review format that dominates the dataset.
+
+The anomalous reviews are also systematically more negative across all available rating dimensions. Their average overall rating is lower (3.04 vs 3.69), and the same pattern holds for work-life balance, culture, career opportunities, compensation and benefits, and especially senior management (2.61 vs 3.23). This indicates that anomalous reviews are not just unusual in form, but also tend to express more critical evaluations of the workplace. This fits in the context with teh top anomalous reviews, as they are usually with the largest firms and banks which are notorious for a high-pressure environment.  Overall, the results suggest that in this dataset “anomalous” reviews are primarily those that are both textually atypical and more negative than average.
+
+```{python}
+reviews_sample["text_length"] = reviews_sample["full_review"].str.split().str.len()
+
+iso_summary = (
+    reviews_sample
+    .groupby("iso_outlier")
+    .agg(
+        n_reviews=("iso_outlier", "size"),
+        mean_rating=("overall_rating", "mean"),
+        mean_work_life=("work_life_balance", "mean"),
+        mean_culture=("culture_values", "mean"),
+        mean_career=("career_opp", "mean"),
+        mean_benefits=("comp_benefits", "mean"),
+        mean_management=("senior_mgmt", "mean"),
+        mean_text_length=("text_length", "mean")
+    )
+    .round(2)
+    .reset_index()
+)
+
+iso_summary
+```
+
+The bar chart below demonstrates the findings of the table above.
+
+```{python}
+fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(10, 5))
+
+iso_summary.plot(x="iso_outlier", y="mean_rating", kind="bar", ax=ax1, legend=False)
+ax1.set_title("Anomalous reviews give slightly lower ratings")
+ax1.set_xlabel("")
+ax1.set_ylabel("Mean overall rating")
+ax1.set_xticklabels(["Non-anomalous", "Anomalous"], rotation=0)
+
+iso_summary.plot(x="iso_outlier", y="mean_text_length", kind="bar", ax=ax2, legend=False)
+ax2.set_title("Anomalous reviews are signficantly longer")
+ax2.set_xlabel("")
+ax2.set_ylabel("Mean review length (words)")
+ax2.set_xticklabels(["Non-anomalous", "Anomalous"], rotation=0)
+
+plt.tight_layout()
+plt.show()
+```
+
+We confirm our suspicions that the top anomalous firms are the largest, well-known, global companies. They comprise of 38.8% of reviews in the sample. However, this may be a product of simple random sampling, which will be discussed in the conclusions section.
+
+```{python}
+top_anom_firms = (
+    reviews_sample.loc[reviews_sample["iso_outlier"], "firm"]
+    .value_counts(normalize=True)
+    .head(10)
+    .mul(100)
+    .round(2)
+    .reset_index()
+)
+
+top_anom_firms.columns = ["firm", "pct_of_anomalous_reviews"]
+top_anom_firms
+```
+
+## **Discussion and Conclusions**
+
+In conclusion, the analysis conducted shows that the "typical" and "atypical" reviews capture two different but complementary aspects of the Glassdoor corpus. The similarity analysis identifies the dominant narratives through which employees describe workplace experience, while the anomaly analysis identifies the reviews that fall outside those templates. Looking at both together gives a fuller picture of the social world reflected in the data than either method would on its own.
+
+The K-medoids clustering suggests that most Glassdoor reviews are not organised into sharply distinct categories, but instead cluster around a small number of overlapping workplace narratives. Across the 6 cluster solution, the most common themes are work-life balance, colleagues, culture, pay, management, and general satisfaction. However, these themes do not appear as cleanly separated "topics". Instead, they are often mixed together in short text formats, such as broadly positive reviews with shortly stated trade-offs, reviews praising colleagues but criticising hours, or generic company praise with almost no detail. This is critical to understand before interpretation because it suggests that employees on Glassdoor often write in a shortened review style which is influenced by the platform's nature itself; where employees summarise workplace experience through short pros-and-cons formulas. In this sense, what is "normal" in the dataset is not simply particular workplace issues, but a particular narrative format for expressing work sentiment.
+
+The anomaly analysis reveals something different and important which builds upon the clustering solution. Isolation Forest shows that unusual reviews are not random noise. Instead, they tend to be much longer, less formulaic, and more negative than the remaining of the corpus. On average, anomalous reviews are over five times longer than non-anomalous reviews. They also score lower across every numeric rating score, especially senior management. This suggests that what makes a review unusual in this dataset is not only what it talks about, but how it is written, similar to how K-medoids also clustered according to review format. Many anomalous reviews depart from the dominant short review format by giving more detailed accounts of workplace conditions, organisational culture, pressure, or dissatisfaction. In other words, anomalous reviews often represent cases where employees move beyond compressed summary judgments and provide fuller narratives of workplace experience.
+
+Comparing the two perspectives is where the most important insight emerges. The similarity analysis shows that the corpus is dominated by recurring and often highly standardised ways of describing work. The anomaly analysis shows that the reviews that break from this norm are often the ones that contain more detail and stronger criticism. This matters for understanding the social world of online employment review platforms: they encourage standardised answers for the most part, but the most unusual cases often reveal the richer experiences that the standardised review formats do not easily capture. As revealed from the anomaly detection, these long, detailed, anomalous reviews are derived mostly from some of the largest, most well-known names. Due to the likely high number of employees these firms employ internationally, the Glassdoor platform and dataset is dominated by the big firms and their reviews, demonstrating that online insights where individuals self-select into a sample to leave a review are highly concentrated with the biggest firms. 
+
+These findings are useful for stakeholders because they show that the "average" or most common review should not automatically be treated as the most informative one. The typical clusters capture broad employee concerns and help identify recurring themes that matter across firms, such as work-life balance and dissatisfaction with senior management. However, the anomalous reviews may be especially valuable because they often contain the most detailed evidence about where employee dissatisfaction is strongest, how organisational cultural problems are experienced, and which aspects of work generate unusually intensely negative reviews. For a manager or senior stakeholder, this implies that both perspectives matter; similarity helps identify the recurring baseline of employee experience, while anomaly detection helps surface the more exceptional but potentially more revealing cases. Stakeholders may 
+
+**Limitations:**
+1. Weak silhouette separation indicated by the low mean silhouette score emphasise that the clusters should not be overinterpreted as definitive, discriminatory categories. The review corpus is inherently overlapping, and some clusters appear to reflect writing style or length as much as substantive workplace topics.
+
+2. Anomaly results are partly shaped by the strong association between review length and negativity. Isolation Forest is therefore emphasising a combination of atypical structure and more critical sentiment.
+
+3. Use of a simple random sample (SRS) due to full dataset being too computationally expensive introduces a dataset-specific limitation. Because large firms contribute a disproportionate share of reviews in the full corpus, they are also more likely to appear among the anomalous cases in the sample. This is visible in the top anomalous firms, which are dominated by multinational companies such as IBM, Deloitte, EY, PwC, Apple, and Microsoft. That does not mean these firms are inherently the most “anomalous” in the real world but rather their prominence may partly reflect the fact that firms with many reviews have more opportunities to generate unusual cases.SRS does not correct for the overrepresentation of very large employers in the underlying dataset.
+
+4. Selecting `contamination=0.05` parameter forces the model to select exactly 5% of the sample, i.e. 1,000 reviews, as anomalous. This means that Isolation Forest does not highlight what is truly and literally anomalous, thus the anomaly detection cannot be interpreted as undisputed truth. 
+
+Overall, Part A suggests that the Glassdoor review corpus is shaped by the tension between standardised, short workplace evaluations and more detailed evaluations. Similarity analysis reveals the common language and semantic fields through which employees review, while anomaly detection highlights the reviews that follow an atypical structure. Taken together, these methods show that the "normal" and the "unusual" are both socially meaningful, revealing both narrative topics and writing structure of reviews.
+
+#  **<span style="color: blue;">Part B: Research Question ~ Report on UK Parliamentary E-Petitions</span>**
+
+Part A showed that short review texts contain overlapping narratives rather than sharply separated categories. For Part B, we therefore shift away from analysing similarity and anomalies in employee reviews and instead use unsupervised topic modelling to investigate the thematic structure of UK parliamentary petitions. This is more appropriate for the petitions dataset because the primary task is no longer to identify which documents are most alike or most unusual, but to uncover the main latent issues that define the corpus.
+
+We aim to explore and answer the following research question:
+
+> ### _What themes are apparent across UK parliamentary petitions, and are some thematic petition types associated with greater public and parliamentary attention, as measured by signatures and government responses?_
+
+To answer this question, we apply the following two unsupervised learning techniques:
+
+#### 1. **Topic Modelling using Latent Dirichlet Allocation (LDA):** identify the main topic themes that define UK parliamentary petitions
+#### 2. **Clustering using DBSCAN:** identify denser and less typical groups of petitions in the space, including petitions that sit outside the main thematic groups
+
+Justifications for the employed techniques are discussed later in their respective sections.
+
+For stakeholders such as policymakers, this matters because it helps identify not only what citizens are most concerned about, but also which issue areas appear to generate the greatest public mobilisation or attract the strongest institutional attention. This can provide a clearer picture of where political demand is concentrated, which themes may be under responded to, and how public priorities align or differ from government responsiveness.
+
+**Why do we use unsupervised learning?**
+
+This research question requires unsupervised rather than supervised learning because the primary goal is exploratory. We do not begin with a predefined label such as "health petition", "immigration petition", or "education petition" that the model is supposed to predict. Instead, we want to extract the thematic structure from the text itself and in a way assigns labels ourselves. Unsupervised learning is therefore more suitable because it allows the analysis to discover how petitions cluster around policy issues without imposing fixed categories in advance, letting the data speak for itself. This is especially important in a political text dataset such as parliamentary petitions, where concerns may overlap and where one petition may simultaneously involve cost of living, public welfare, and government reform.
+
+A supervised approach could also have been used here, for example by predicting whether a petition receives a government response or whether it surpasses a certain signature threshold. However, we did not explore this route because it would answer a different question. A supervised model would be useful if the aim were primarily predictive, such as forecasting which petitions are likely to become successful. By contrast, the aim here is first to understand the substantive thematic structure of the petitions corpus and then assess whether some themes are associated with greater public or parliamentary attention.  This makes unsupervised learning the stronger choice for Part B. It is better suited to revealing the issue areas that dominate public petitioning, the degree to which some themes are more politically salient than others, and whether there are petitions that fall outside the main thematic clusters. 
+
+## **Exploratory Data Analysis (EDA)**
+
+Before beginning natural language processing, we must explore the dataset to inform our decisions and discussions on relationships and interpretations.
+
+### **Loading the data:**
+
+We load the dataset and can observe that there are 11,662 documents. This is still a large dataset but smaller than Part A Glassdoor Job Reviews, therefore we will not perform any sampling as this value for N still remains computationally manageable while maximising accuracy as all documents are observed.
+
+```{python}
+petitions = pd.read_csv("../data/uk_petitions_final.csv")
+
+print(f"uk_petitions_final.csv:  {len(petitions):,} rows  ×  {petitions.shape[1]} columns")
+print(f"Columns:   {list(petitions.columns)}")
+```
+
+The interesting columns for analysis are:
+- `signature_count`
+- `government_response_at`
+
+- The text fields:
+    - `action`
+    - `background`
+    - `additional_details`
+
+```{python}
+petitions.head(10)
+```
+
+### **Exploration:**
+
+Now we produce exploratory visuals again as part of our EDA.
+
+```{python}
+fig, ax = plt.subplots(figsize=(10, 4))
+
+ax.hist(petitions["signature_count"], bins=30)
+
+ax.set_title("Distribution of signatures")
+ax.set_xlabel("Number of signatures")
+ax.set_ylabel("Number of petitions")
+fig.suptitle("Most petitions attract relatively few signatures")
+plt.tight_layout()
+plt.show()
+```
+
+The histogram above indicates:
+- Signature counts are highly skewed, with most petitions attracting limited support and a small number receiving very large totals.
+- This means that later comparisons of themes should be interpreted carefully, since mean signatures may be influenced by a few highly successful petitions.
+- When comparing signatures between groups later, we will use the median instead of the mean because it is the preferred measure of central tendency that is less sensitive to outliers.
+
+```{python}
+df = petitions.copy()
+
+df["full_text"] = petitions["action"] + " " + petitions["background"]
+df["text_length"] = df["full_text"].fillna("").str.split().str.len()
+
+fig, ax = plt.subplots(figsize=(10, 4))
+
+ax.hist(df["text_length"], bins=30)
+
+ax.set_title("Distribution of word length of petitions")
+ax.set_xlabel("Petition length (words)")
+ax.set_ylabel("Number of petitions")
+fig.suptitle("Most petitions fall in the 50–60 word range")
+plt.tight_layout()
+plt.show()
+```
+
+The histogram above indicates:
+- Petition length is somewhat bell-curved shape, with most petitions falling into a similar word range and peaking around 50–60 words.
+- This suggests that thematic differences are less likely to be driven simply by some petitions being much longer than others.
+
+### **Missingness:**
+
+Similar to Part A, we assess missingness across all variables in the Petitions dataset by calculating both the number and percentage of missing values in each column. This showed that missingness was concentrated in a high number of variables, however the main text columns (i.e. `action` and `background`) used for analysis were fully complete and `additional_details` was almost fully complete. 
+
+**Missingness Mechanism:**
+Missingness in the petitions data is largely structural rather than accidental or random. Variables such as `scheduled_debate_date`, `government_response_summary`, and `rejection_details` are only observed when a petition reaches the relevant stage of the parliamentary process. Their absence therefore reflects petition outcomes, rather than nonresponse or failure with data entry.
+
+In terms of missingness mechanisms, this pattern is not consistent with MCAR, since the probability of missingness is clearly related to observed features of the petition process.In some cases, the missingness is close to MNAR in a practical sense, because a variable is missing because the underlying event did not occur, for example where a petition was never debated or never received a government response. For this reason, imputing such values would risk introducing bias by creating artificial debate dates, response fields, or rejection details for petitions that never reached those stages.
+
+We therefore do not impute these variables. Instead, we retain only the text fields needed for the topic-modelling analysis and treat the procedural missingness as substantively meaningful, since it carries information about how far petitions progressed through the parliamentary system. This will influence the interpretation of results significantly.
+
+```{python}
+if MSNO_AVAILABLE:
+    fig, ax = plt.subplots(figsize=(16, 6))
+    msno.matrix(petitions, ax=ax, sparkline=False, fontsize=7)
+    ax.set_title("Missingness matrix — full dataset  (white = missing value)", fontsize=12, pad=12)
+    plt.tight_layout()
+    plt.show()
+```
+
+```{python}
+# Keep only the columns that have at least some missing values
+AUDIT_COLS = [col for col in petitions.columns if petitions[col].isna().any()]
+
+missing_summary = pd.DataFrame({
+    "n_missing": petitions[AUDIT_COLS].isna().sum(),
+    "pct_missing": petitions[AUDIT_COLS].isna().mean().mul(100).round(3)
+}).sort_values("pct_missing", ascending=False)
+
+print("=== Missingness rates ===")
+print(missing_summary.to_string())
+print()
+```
+
+## **Natural Language Processing (NLP)**
+
+We again transform the textual data by natural language processing (NLP).
+
+### **Data Cleaning:**
+
+We combine the three text fields of interest to create `full_text` which the topic modelling will be applied to. We fill any empty columns with "" instead of `NaN` to ensure that fields are concatenated cleanly. 
+
+```{python}
+petitions["action"] = petitions["action"].fillna("")
+petitions["background"] = petitions["background"].fillna("")
+petitions["additional_details"] = petitions["additional_details"].fillna("")
+
+petitions["full_text"] = (
+    petitions["action"].str.strip() + " " +
+    petitions["background"].str.strip() + " " +
+    petitions["additional_details"].str.strip()
+).str.strip()
+```
+
+Fortunately, there are no empty rows, every petition has at least `action`, `background`, or `additional_details`. 
+
+```{python}
+n_before = len(petitions)
+petitions = petitions[petitions["full_text"].str.strip() != ""].copy()
+n_after = len(petitions)
+
+print(f"Rows before dropping empty text rows: {n_before}")
+print(f"Rows after dropping empty text rows:  {n_after}")
+print(f"Rows dropped: {n_before - n_after}")
+```
+
+```{python}
+petitions[["action", "background", "additional_details", "full_text"]].head()
+```
+
+### **Choosing Domain-Specific Stopwords:**
+
+We explore below to determien what to define the domain-specific stopwords which would otherwise conflict with topic modelling to ensure that the substantive terms and themes are revealed from the data. We choose these using domain knowledge and observing the most common non-spaCy words to select them.
+
+We print some documents below to get a sense of how the most frequent terms are used to determine if they are substantively meaningful or not.
+
+```{python}
+for i, text in petitions["full_text"].head(5).items():
+    print(f"\nRow {i}:")
+    print(text)
+```
+
+```{python}
+# show which non-spacy stopword raw terms dominate petition text 
+all_raw_tokens = []
+for text in petitions["full_text"]:
+    all_raw_tokens.extend([t.text.lower() for t in nlp(text[:5000])
+        if not t.is_space and not t.is_punct and not t.is_stop])
+
+raw_freq = Counter(all_raw_tokens)
+top_raw = raw_freq.most_common(50)
+
+print("Top 50 non-stopword raw tokens in petitions:")
+print(pd.DataFrame(top_raw, columns=["term", "raw_frequency"]).to_string(index=False))
+```
+
+There are several highly frequent words, such as government, uk, people, public, think, believe, and want, are generic features of petition language rather than indicators of a specific policy issue or citizen concern. These terms are common across many petitions but add little value for topic modelling, so removing them improves the interpretability of the resulting topics. We also remove year specifically because it appeared too often when topic modelling later on and was determined to not carry strong differentiating value.
+
+### **Final Text Preprocessing Pipeline:**
+
+Below we define the final NLP pipeline which includes tokenisation, lemmatisation, and stopword removal. 
+
+```{python}
+# ── Full preprocessing pipeline ────────────────────────────────────────────────
+
+PETITIONS_STOPWORDS = {
+    "uk", "government", "people", "public", "think", "believe", "want", "year"
+}
+
+for w in PETITIONS_STOPWORDS:
+    nlp.vocab[w].is_stop = True
+
+def preprocess_petitions(text):
+    doc = nlp(text[:500_000]) 
+    tokens = [
+        t.lemma_.lower()
+        for t in doc
+        if not t.is_stop
+        and not t.is_punct
+        and not t.is_space
+        and not t.like_num
+        and len(t.lemma_) > 2
+        and t.text.lower() not in PETITIONS_STOPWORDS
+        and t.lemma_.lower() not in PETITIONS_STOPWORDS
+    ]
+    return " ".join(tokens)
+
+print("Preprocessing all UK Parliamentary Petitions...")
+petitions["text_clean"] = [
+    preprocess_petitions(t) for t in tqdm(petitions["full_text"], total=len(petitions))
+]
+print("Done.")
+```
+
+```{python}
+# ── Show the problem stopwords solve ───────────────────────────────────────────
+
+# Compute token frequencies across the full corpus
+# BEFORE stopword removal, to show what dominates raw text
+
+all_raw_tokens = []
+for text in petitions["full_text"]:
+    all_raw_tokens.extend([t.text.lower() for t in nlp(text[:5000])
+        if not t.is_space and not t.is_punct])
+
+raw_freq = Counter(all_raw_tokens)
+top_raw = raw_freq.most_common(30)
+
+# Split into stopwords vs content words
+default_stops = [w for w, c in top_raw if nlp.vocab[w].is_stop 
+                 and w not in PETITIONS_STOPWORDS]
+
+domain_stops = [w for w, c in top_raw if w in PETITIONS_STOPWORDS]
+
+content_words = [w for w, c in top_raw if not nlp.vocab[w].is_stop 
+                 and w not in PETITIONS_STOPWORDS]
+
+fig, axes = plt.subplots(1, 2, figsize=(16, 5))
+
+# Left: top 30 raw tokens coloured by type
+words = [w for w, c in top_raw]
+counts = [c for w, c in top_raw]
+colours = [
+    "#aab7b8" if w in default_stops
+    else "#922b21" if w in domain_stops
+    else "#1a5276"
+    for w in words
+]
+
+axes[0].barh(words[::-1], counts[::-1], color=colours[::-1])
+axes[0].set_xlabel("Token frequency (across all petitions, first 5k chars each)")
+axes[0].set_title("Top 30 tokens before stopword removal")
+
+axes[0].legend(handles=[
+    Patch(color="#aab7b8", label="Default stopword"),
+    Patch(color="#922b21", label="Domain stopword"),
+    Patch(color="#1a5276", label="Content word (kept)")
+], fontsize=8, loc="lower right")
+
+# ── Word cloud BEFORE stopword removal ──────────────────────────────────────────
+wc_before = WordCloud(
+    width=700,
+    height=400,
+    background_color="white",
+    max_words=80,
+    colormap="Reds"
+).generate(" ".join(all_raw_tokens))
+
+axes[1].imshow(wc_before, interpolation="bilinear")
+axes[1].axis("off")
+axes[1].set_title("Word cloud before stopword removal\n(dominated by generic petition language)")
+
+plt.suptitle("Why stopwords matter: what dominates raw Parliamentary Petitions text",
+             y=1.02, fontsize=12)
+plt.tight_layout()
+plt.show()
+
+# ── Word cloud AFTER stopword removal ──────────────────────────────────────────
+all_clean_tokens = [t for t in all_raw_tokens if not nlp.vocab[t].is_stop]
+
+wc_after = WordCloud(
+    width=1000,
+    height=400,
+    background_color="white",
+    max_words=80,
+    colormap="Blues"
+).generate(" ".join(all_clean_tokens))
+
+fig, ax = plt.subplots(figsize=(14, 4))
+ax.imshow(wc_after, interpolation="bilinear")
+ax.axis("off")
+ax.set_title("Word cloud after stopword removal — thematic content emerges",
+             fontsize=11)
+plt.tight_layout()
+plt.show()
+
+print(f'Default spaCy stopwords:  {sum(1 for lex in nlp.vocab if lex.is_stop and lex.text not in PETITIONS_STOPWORDS):,}')
+print(f'Domain additions:         {len(PETITIONS_STOPWORDS)}')
+print()
+print(f'Domain stopwords added: {sorted(PETITIONS_STOPWORDS)}')
+```
+
+After removing both default and domain-specific stopwords, more policy-relevant vocabulary becomes visible, including terms such as children, law, service, education, and health. The cleaned corpus is therefore better suited to LDA, because the resulting topics are more likely to reflect policy themes rather than generic petition language.
+
+It is important to note that defining domain-specific stopwords is not alway compherensive. A small number of documents (7/11,662) retain 'government' due to URLs embedded in petition text and punctuation-attached tokens such as 'government(s' which the tokenizer does not split correctly. This is unlikely to meaningfully distort topic distributions given the extremely small frequency. 
+
+## **Creating Count Document-Term Matrix (DTM)**
+
+Similar to part A, we must convert each petition into a numerical representation by constructing the document-term matrix (DTM). However, unlike part A where we constructed the matrix with TF-IDF, we opt for the raw count instead as the goal is to uncover the thematic patterns through Latent Dirilecht Allocation (LDA) which requires a raw count DTM.
+
+**We define the following key parameters:**
+- `ngram_range=(1,2)`: We include both single tokens (unigrams) and pairs of consecutive tokens (bigrams). This is useful in the Glassdoor context because important workplace concepts are often expressed as bigrams, such as work life, life balance, senior management, or long hours, which are more informative together than as isolated tokens.
+- `min_df=5`: so that terms must appear in at least five reviews to be considered. In a sample of this size (n=), terms occurring only once or a handful of times are unlikely to represent recurring patterns and are more likely to reflect typos or one-off phrases.
+- `max_features=6000`: We cap the vocabulary at 6,000 features to reduce noise from infrequent terms given the smaller dataset and keep the DTM interpretable and computationally manageable
+
+```{python}
+# ── Build count matrix ──────────────────────────────────────
+
+count_vec = CountVectorizer(ngram_range=(1, 2), min_df=5, max_features=6000)
+X_count = count_vec.fit_transform(petitions["text_clean"])
+
+count_vocab = count_vec.get_feature_names_out()
+
+print(f"Matrix shape:  {X_count.shape[0]} documents × {X_count.shape[1]} features")
+print(f"Sparsity:      {1 - X_count.nnz/(X_count.shape[0]*X_count.shape[1]):.1%} of cells are zero")
+print()
+
+doc_idx = petitions.index[0]
+row_pos = petitions.index.get_loc(doc_idx)
+
+# Raw counts for this document
+row_count = X_count[row_pos]
+count_arr = row_count.toarray().flatten()
+
+# Show top 15 tokens under the weighting scheme
+n_top = 15
+top_count = pd.Series(count_arr, index=count_vocab).nlargest(n_top)
+
+print(f"Top {n_top} tokens for one parliamentary petition under raw count:")
+print()
+print("Raw count")
+print("─" * 35)
+
+for i in range(n_top):
+    c = f"{top_count.index[i]} ({top_count.iloc[i]:.0f})"
+    print(c)
+
+print()
+```
+
+## **Topic Modelling: Latent Dirichlet Allocation (LDA)**
+
+We employ topic modelling on the `petitions` data because petitions are short text documents that often focus on one main issue, but may still combine several related concerns such as costs, taxes, public services, migration, or political reform. The aim in Part B is therefore not simply to group petitions by surface similarity, but to uncover the broader latent themes that structure the corpus.
+
+The chosen technique for this task is **Latent Dirichlet Allocation (LDA)**. LDA is appropriate here because it is designed to identify underlying topics in a large collection of documents by modelling each document as a mixture of a small number of topics, and each topic as a distribution over words.Unlike the similarity-based clustering used in Part A, LDA recovers the underlying thematic structure by treating "each document as a combination of a small number of latent topics, and each word as generated by a particular topic" [(Pykes, 2023)](https://www.datacamp.com/tutorial/what-is-topic-modeling). This matters in the context of parliamentary petitions, where a single petition may simultaneously concern, for example, immigration and employment rights, or healthcare and public funding. LDA is therefore well matched to the present research question, which is not just whether petitions are similar to one another, but what substantive policy themes organise the petitions corpus in the first place. It allows us to move from individual petitions to a higher-level picture of the issues citizens raise most frequently and how those issues cluster together in public political expression.
+
+LDA is also a strong topic modelling solution relative to the nature of our stakeholders for this analysis, policymakers. The outputs of LDA are highly interpretable, enabling us to extact the top n words per topic, a more interpretable method than PCA for instance [(Wijono, 2024)](https://medium.com/data-science/practical-guide-to-topic-modeling-with-lda-05cd6b027bdf).
+
+Since LDA is a probabilistic model for discrete word counts, it must be fitted to a count-based document-term matrix rather than TF-IDF. This is because LDA assumes that documents are generated from counts of words drawn from topic-specific distributions, so retaining raw counts is more consistent with the logic of the model. For this reason, the cleaned petition texts are represented using a count vectoriser before fitting the final topic model.
+
+### **Defining the LDA model:**
+
+Below we define a base LDA model where we do not specify titles for the clusters yet since we are simply exploring and have not chosen the value for `k` yet. `K=5` is an arbitrary value chosen. Some clear themes and semantic fields common in policy and petitions emerge below, strongly matching the top words from the word clouds produced. 
+
+```{python}
+# ── Fit a base LDA model and inspect top words ───────────────────────────────
+K = 5
+
+lda = LatentDirichletAllocation(
+    n_components=K, random_state=SEED,
+    max_iter=20, learning_method="batch",
+    doc_topic_prior=0.1, topic_word_prior=0.01
+)
+
+lda.fit(X_count)
+doc_topic = lda.transform(X_count)
+
+print(f"LDA fitted: K={K} topics, {X_count.shape[1]:,} vocabulary terms")
+print()
+print("Top 12 words per topic:")
+print("-" * 70)
+
+for k in range(K):
+    top_idx = lda.components_[k].argsort()[-12:][::-1]
+    top_words = [count_vocab[i] for i in top_idx]
+    print(f"  Topic {k+1}: {' | '.join(top_words)}")
+```
+
+### **Choosing a Value for K and Final Fitting:**
+
+We now employ three diagnostic tools: Perplexity, Topic Coherence, and Stability:
+1. **Perplexity:** measures how well the model fits the observed data, with lower values indicating better fit. 
+2. **Topic coherence**: assesses how semantically meaningful the topics are by checking whether the top words in each topic tend to co-occur, so higher values indicate more interpretable topics. 
+3. **Topic stability:** evaluates how reproducible the topics are across different random seeds.
+
+```{python}
+# ── Topic quality diagnostics ──────────────────────────────────────────────────
+
+K_range = [3, 4, 5, 6, 7, 8, 10]
+n_runs  = 3
+n_top   = 10
+chosen_lda_k = 7
+
+# Pre-compute once: binary document-term matrix and marginal word probabilities
+# Shape: (n_docs, n_terms) — sparse, so convert to array only for marginals
+X_bin    = (X_count > 0).astype(np.float32)          # sparse binary matrix
+p_w      = np.asarray(X_bin.mean(axis=0)).flatten()  # P(w) for each term
+
+def pmi_coherence(components, X_bin, p_w, n_top):
+    """
+    Vectorised PMI coherence for all topics simultaneously.
+    components: (K, n_terms) normalised topic-word matrix
+    Returns mean PMI coherence across all topics.
+    """
+    K = components.shape[0]
+    topic_coherences = []
+
+    for topic in components:
+        top_idx = topic.argsort()[-n_top:]          # top n_top term indices
+
+        # Extract the binary columns for top words: shape (n_docs, n_top)
+        top_cols = np.asarray(X_bin[:, top_idx].todense())
+
+        # Co-occurrence matrix: (n_top, n_top) — P(wi, wj)
+        p_wij = (top_cols.T @ top_cols) / X_bin.shape[0]
+
+        # Marginal probabilities for top words: (n_top,)
+        p_wi = p_w[top_idx]
+
+        # PMI matrix: log P(wi,wj) / (P(wi) * P(wj))
+        # outer product gives P(wi)*P(wj) for all pairs
+        denom = np.outer(p_wi, p_wi)
+        with np.errstate(divide='ignore', invalid='ignore'):
+            pmi_matrix = np.where(
+                (p_wij > 0) & (denom > 0),
+                np.log(p_wij / denom),
+                0.0
+            )
+
+        # Upper triangle only (avoid double-counting pairs)
+        mask = np.triu(np.ones((n_top, n_top), dtype=bool), k=1)
+        topic_coherences.append(pmi_matrix[mask].mean())
+
+    return np.mean(topic_coherences)
+
+
+def topic_stability(K, X_count, n_runs, lda_kwargs):
+    """
+    Fit LDA n_runs times, align topics greedily by cosine similarity,
+    return mean similarity between run 0 and all other runs.
+    """
+    topic_sets = []
+    for run in range(n_runs):
+        lda_run = LatentDirichletAllocation(random_state=run, **lda_kwargs)
+        lda_run.fit(X_count)
+        normed = lda_run.components_ / lda_run.components_.sum(axis=1, keepdims=True)
+        topic_sets.append(normed)
+
+    run_sims = []
+    for run in range(1, n_runs):
+        sim = cosine_similarity(topic_sets[0], topic_sets[run])  # (K, K)
+        # Greedy alignment via row-wise argmax
+        used, matched = set(), []
+        for i in range(K):
+            row  = sim[i].copy()
+            row[list(used)] = -1
+            j    = row.argmax()
+            matched.append(sim[i, j])
+            used.add(j)
+        run_sims.append(np.mean(matched))
+
+    return np.mean(run_sims)
+
+
+perplexities, coherences, stability_scores = [], [], []
+
+lda_kwargs = dict(max_iter=20, learning_method='batch',
+                  doc_topic_prior=0.1, topic_word_prior=0.01)
+
+for K in K_range:
+    lda_tmp = LatentDirichletAllocation(
+        n_components=K, random_state=SEED, **lda_kwargs
+    )
+    lda_tmp.fit(X_count)
+
+    # Normalised topic-word distributions
+    normed = lda_tmp.components_ / lda_tmp.components_.sum(axis=1, keepdims=True)
+
+    perplexities.append(lda_tmp.perplexity(X_count))
+    coherences.append(pmi_coherence(normed, X_bin, p_w, n_top))
+    stability_scores.append(topic_stability(K, X_count, n_runs, lda_kwargs))
+
+    print(f'K={K:2d}  perplexity={perplexities[-1]:8.1f}  '
+          f'coherence={coherences[-1]:.3f}  '
+          f'stability={stability_scores[-1]:.3f}')
+
+# ── Plot ───────────────────────────────────────────────────────────────────────
+fig, axes = plt.subplots(1, 3, figsize=(15, 4))
+labels    = ['Perplexity (lower = better)',
+             'Mean PMI coherence (higher = better)',
+             'Topic stability — mean cosine similarity (higher = better)']
+data      = [perplexities, coherences, stability_scores]
+titles    = ['Perplexity', 'Topic coherence', 'Topic stability']
+
+for ax, d, ylabel, title in zip(axes, data, labels, titles):
+    ax.plot(K_range, d, marker='o', color='steelblue', linewidth=1.5)
+    ax.axvline(chosen_lda_k, color='red', linestyle='--', linewidth=1.5, label=f'K={chosen_lda_k} (chosen)')
+    ax.set_xlabel('Number of topics K')
+    ax.set_ylabel(ylabel)
+    ax.set_title(title)
+    ax.legend(fontsize=8)
+    ax.grid(alpha=0.2)
+
+plt.suptitle('LDA topic quality diagnostics — guiding the choice of K',
+             y=1.02, fontsize=11)
+plt.tight_layout()
+plt.show()
+
+print()
+print('Interpretation guide:')
+print('---------------')
+print('  Perplexity:  lower = better fit, but it often improves as K increases regardless')
+print('  Coherence:   higher = more semantically tight, interpretable topics')
+print('  Stability:   higher = more reproducible topics across seeds')
+print(f'  K={chosen_lda_k} chosen as a balance across all three metrics and domain knowledge.')
+```
+
+Although perplexity, coherence, and stability provide useful guidance for choosing the number of LDA topics, the final choice of K should not be treated as a purely optimisation problem. Topic models are ultimately used for interpretation, so a slightly better statistical score is not enough on its own if the resulting topics are substantively vague or reduce issues that are clearly distinct in the real world. In the present case, the diagnostics suggested that values around 6 to 7 were plausible. Below, we compare the topics produced by both `K=6` and `K=7` to determine using domain knowledge what the most interpretable value of K should be.
+
+```{python}
+# Fit LDA model with K=6 first to see what topics emerge
+temp_k = 6
+
+lda = LatentDirichletAllocation(
+    n_components=temp_k, random_state=SEED,
+    max_iter=20, learning_method="batch",
+    doc_topic_prior=0.1, topic_word_prior=0.01
+)
+
+lda.fit(X_count)
+doc_topic = lda.transform(X_count)
+
+print(f"LDA fitted: K={temp_k} topics, {X_count.shape[1]:,} vocabulary terms")
+print()
+print("Top 12 words per topic:")
+print("-" * 70)
+
+TOPIC_LABELS = ['Physical and Mental Health', 'Benefits', 'Transport and Cost of Living',
+                'Order and Justice', 'Reform and Elections', "Education and Family"]
+
+for k, label in enumerate(TOPIC_LABELS):
+    top_idx   = lda.components_[k].argsort()[-12:][::-1]
+    top_words = [count_vocab[i] for i in top_idx]
+    print(f'  {label.replace(chr(10), " "):28s}: {" | ".join(top_words)}')
+```
+
+```{python}
+# then fit LDA model with k=7 to see what topics emerge
+chosen_lda_k = 7
+
+lda = LatentDirichletAllocation(
+    n_components=chosen_lda_k, random_state=SEED,
+    max_iter=20, learning_method="batch",
+    doc_topic_prior=0.1, topic_word_prior=0.01
+)
+
+lda.fit(X_count)
+doc_topic = lda.transform(X_count)
+
+print(f"LDA fitted: K={chosen_lda_k} topics, {X_count.shape[1]:,} vocabulary terms")
+print()
+print("Top 12 words per topic:")
+print("-" * 70)
+
+TOPIC_LABELS = ['Physical and Mental Health', 'Immigration', 'Transport and Cost of Living',
+                'Order and Justice', 'Reform and Elections', "Education and Family", "Digital Regulation"]
+
+for k, label in enumerate(TOPIC_LABELS):
+    top_idx   = lda.components_[k].argsort()[-12:][::-1]
+    top_words = [count_vocab[i] for i in top_idx]
+    print(f'  {label.replace(chr(10), " "):28s}: {" | ".join(top_words)}')
+```
+
+```{python}
+topic_idx = 6  # this is actually indexing topic 7
+
+petitions["topic_7_score"] = doc_topic[:, topic_idx]
+
+top_topic7 = petitions.loc[:, ["full_text", "topic_7_score"]].sort_values("topic_7_score", ascending=False).head()
+
+pd.set_option("display.max_colwidth", None)
+top_topic7
+```
+
+As observed above, we will retain `K=7` because the seven topic solution yields two additional topic that are substantively meaningful in the current UK context rather than simply duplicating an existing topic. In particular, it separates out a distinct immigration and citizenship-related theme, with terms such as visa, ILR, British, state, right and country. This matters because immigration has been a major live issue in UK politics, with the Government’s 2025 white paper proposing major reforms to the immigration system and recent parliamentary attention to petitions specifically concerning indefinite leave to remain. This was a theme that I expected to observe before employing topic modelling.
+
+Upon first glance, topic 7 appears less tightly defined than the others, but captures petitions concerned with regulation, online or social-media-related issues, and broader public protection. Its interpretation is therefore more tentative than the clearer themes around elections, immigration, or children and education. However, we may confirm what the petitions inside topic 7 look like to confirm our suspicions. Below we can see that the majority surrounds social media, the UK Online Safety Act, digital regulation, etc. This represents a significant concern for UK citizens due to the transforming technological/digital landscape. Thus, we may confirm that topic 7 produces a substantivelly meaningful topic which aligns with domain knowledge of the current state of digital UK and global affairs in the 21st century.
+
+The seven topic solution also makes it easier to distinguish a broader regulation and protection theme from other policy areas, which is consistent with the wider political salience of online and platform regulation in the UK following implementation of the Online Safety Act and Ofcom’s ongoing enforcement role. In other words, `K=7` is not dramatically better in a purely statistical sense but is a substantive gain in interpretability. Compared with `K=6`, the seven topic model preserves the clearer themes around health, cost of living crisis, justice and order, elections, and education, while also recovering two additional politically important topics that would otherwise be absorbed into a broader and less informative group. For that reason, we choose `K=7` as the final parameter.
+
+### **Evaluation and Interpretation:**
+
+The table below shows the document-topic table produced by the final LDA model. Each row represents one petition, and each value indicates the estimated proportion of that petition associated with a given topic. This is useful because it shows that petitions are not always assigned cleanly to a single issue area. While some petitions are strongly dominated by one topic e.g. petition 9, others are clearly mixed across two or more topics e.g. petition 2.
+
+```{python}
+doc_topic_df = pd.DataFrame(doc_topic, columns=TOPIC_LABELS)
+doc_topic_df.head(10)
+```
+
+The pyLDAvis visualisation provides a useful diagnostic for the final seven topic solution. On the left-hand side, each circle represents a topic, with larger circles indicating more prevalent topics in the corpus and greater distance between circles suggesting more distinct themes. The figure shows that the topics are not perfectly separated, which is expected in a political text corpus where policy concerns often overlap. However, the topics are also not completely collapsed into one another, suggesting that there are substantially different topic areas present and that `k` was a well chosen value. The variation in circle size also suggests that some themes are much more prevalent than others, which is substantively plausible given that public petitioning tends to concentrate around a limited number of politically salient issues.
+
+```{python}
+vis_data = {
+    'topic_term_dists': lda.components_ / lda.components_.sum(axis=1)[:, None],
+    'doc_topic_dists':  doc_topic,
+    'doc_lengths':      np.array(X_count.sum(axis=1)).flatten(),
+    'vocab':            list(count_vocab),
+    'term_frequency':   np.array(X_count.sum(axis=0)).flatten(),
+}
+vis = pyLDAvis.prepare(**vis_data, sort_topics=False)
+pyLDAvis.display(vis)
+```
+
+We then prepare the `topic_summary` DataFrame to be plotted in visualisation below. 
+
+```{python}
+topic_df = pd.DataFrame(doc_topic, columns=TOPIC_LABELS)
+
+petitions["dominant_topic"] = topic_df.idxmax(axis=1)
+petitions["has_response"] = petitions["government_response_at"].notna()
+
+topic_summary = (
+    petitions.groupby("dominant_topic")
+    .agg(
+        n_petitions=("dominant_topic", "size"),
+        mean_signatures=("signature_count", "mean"),
+        median_signatures=("signature_count", "median"),
+        share_with_response=("has_response", "mean")
+    )
+    .round(3)
+    .sort_values("mean_signatures", ascending=False)
+)
+
+topic_summary.reset_index()
+```
+
+The bar chart below compares median signature counts across dominant petition topics. Using the median is more appropriate here than the mean because signature counts are highly skewed, with a small number of petitions receiving very large support. The results suggest that some issue areas are more consistently successful than others in attracting signatures. This indicates that petitions' success is not evenly distributed across different policy themes; certain areas appear to resonate more strongly with the public than others such as Reform and Elections.
+
+```{python}
+fig, ax = plt.subplots(figsize=(10, 4))
+topic_summary["median_signatures"].sort_values().plot(kind="barh", ax=ax)
+
+ax.set_title("Median signatures by dominant petition topic")
+ax.set_xlabel("Median signatures")
+ax.set_ylabel("Petition topic")
+
+fig.suptitle("Reform and Elections petitions have the highest median signatures", fontsize=14)
+plt.tight_layout()
+plt.show()
+```
+
+The bar chart below compares the share of petitions receiving a government response across the dominant topic areas selected by LDA. Immigration petitions have the highest response rate, which is then followed by Reform and Elections and Education and Family. Physical and Mental Health petitions have the lowest response rate despite again similar to how they had the lowest median signatures.  This again suggests that government attention is not distributed evenly across petition policy themes. Some topics, especially immigration, appear more likely to trigger an official response than others. One possible interpretation is that immigration petitions are especially politically salient in recent years, and often concern issues that are already highly visible within public debate and policy.
+
+```{python}
+fig, ax = plt.subplots(figsize=(10, 4))
+topic_summary["share_with_response"].sort_values().plot(kind="barh", ax=ax)
+
+ax.set_title("Government response rate by dominant petition topic")
+ax.set_xlabel("Share with government response")
+ax.set_ylabel("Petition topic")
+fig.suptitle("Government responses are most common among immigration petitions", fontsize=14)
+
+plt.tight_layout()
+plt.show()
+```
+
+## **Clustering: DBSCAN**
+
+After identifying the main latent themes in the petitions corpus with LDA, we now apply **DBSCAN** to the topics distributions in order to examine whether petitions form dense groups in feature space and whether some petitions fall outside those groupings as noise. This will enable us to assess whether petitions cluster tightly around common thematic combinations or whether some petitions are more isolated and atypical.
+
+DBSCAN is particularly valuable because it can explicitly identify points of noise, meaning petitions that do not belong to any dense thematic groups. This is useful in the petitions context, since some petitions may sit outside the dominant patterns and therefore represent more unusual or less common combinations of issues. There are also substantive reasons for using DBSCAN here. Petitions are unlikely to divide neatly into a large number of balanced and sharply separated clusters. DBSCAN does not force every petition into a cluster like K-means or k-medoids. That feature is quite useful if DBSCAN finds one dominant cluster with a set of noise points, because this is itself a substantive result; it suggests that UK petitions share a relatively common rhetorical structure, while a smaller subset of petitions are genuinely more niche, unusual, or weakly connected to the main themes of the corpus.
+
+### **Defining DBSCAN Model and Choosing Parameters:**
+
+To choose the DBSCAN parameters, we use a k-distance graph to guide the choice of `eps`, looking for the elbow which is shown to be `=0.065`.
+
+```{python}
+# ── Choosing eps using k-distance graph ──────────────────────────────────────
+min_samples = max(3, int(np.log(len(petitions))))
+print(f"min_samples = {min_samples}  (rule of thumb: ≈ ln(n))")
+
+nbrs = NearestNeighbors(n_neighbors=min_samples, metric='cosine').fit(doc_topic)
+distances, _ = nbrs.kneighbors(doc_topic)
+k_distances = np.sort(distances[:, -1])
+
+fig, ax = plt.subplots(figsize=(9, 4))
+ax.plot(k_distances, linewidth=1.5, color='steelblue')
+ax.set_xlabel('Points (sorted by distance to k-th neighbour)', fontsize=11)
+ax.set_ylabel(f'{min_samples}-NN distance', fontsize=11)
+ax.set_title('k-Distance Graph — elbow ≈ suggested eps', fontsize=12)
+ax.grid(True, alpha=0.3)
+
+if KNEED_AVAILABLE:
+    kl_db = KneeLocator(range(len(k_distances)), k_distances,
+                        curve='convex', direction='increasing')
+    if kl_db.knee:
+        eps_val = k_distances[kl_db.knee]
+        ax.axhline(eps_val, color='red', linestyle='--',
+                   label=f'Suggested eps = {eps_val:.2f}')
+        ax.legend()
+        print(f"Suggested eps = {eps_val:.3f}")
+    else:
+        eps_val = np.percentile(k_distances, 80)
+        print(f"No clear knee — using 80th percentile: eps = {eps_val:.3f}")
+else:
+    eps_val = np.percentile(k_distances, 80)
+    print(f"Using 80th percentile: eps = {eps_val:.3f}")
+
+plt.tight_layout()
+plt.show()
+```
+
+We set `min_samples` using the rule-of-thumb `ln(n)`, which provides a reasonable value for a dataset of this size.
+
+```{python}
+# ── Choosing min_samples ─────────────────────────────────────────────────────
+print(f"Dataset size: {len(petitions)}")
+print(f"ln(n) = {np.log(len(petitions)):.1f}  ->  min_samples = {min_samples}")
+print("\nIf DBSCAN flags too many noise points, try reducing min_samples.")
+print("If it flags too few, increase it. Check robustness across multiple values.")
+```
+
+The DBSCAN solution identifies one very large dense cluster and only a handful of noise points. Substantively, this suggests that the petitions corpus does not break into several clearly separated dense groups. Instead, most petitions are in the same feature space, with only a very small number lying far enough from the main mass to be labelled as noise. This is itself informative; it implies that petition texts share a relatively common structure even when they are involved with different policy issues.
+
+```{python}
+# ── Apply DBSCAN ─────────────────────────────────────────────────────────────
+db = DBSCAN(eps=eps_val, min_samples=min_samples, metric='cosine')
+petitions['cluster_db'] = db.fit_predict(doc_topic)
+
+n_clusters_db = len(set(petitions['cluster_db']) - {-1})
+n_noise = (petitions['cluster_db'] == -1).sum()
+
+print(f"DBSCAN: {n_clusters_db} cluster(s), {n_noise} noise points ({(n_noise/len(petitions))*100}%)")
+print("\nCluster sizes:")
+print(petitions['cluster_db'].value_counts().sort_index().to_string())
+```
+
+To visualise the DBSCAN result, we apply dimensionality reduction using UMAP.
+
+```{python}
+if UMAP_AVAILABLE:
+    umap_2d = umap.UMAP(
+        n_components=2,
+        n_neighbors=15,
+        min_dist=0.1,
+        metric='euclidean',
+        random_state=SEED
+    )
+    X_umap = umap_2d.fit_transform(doc_topic)
+    petitions['UMAP1'] = X_umap[:, 0]
+    petitions['UMAP2'] = X_umap[:, 1]
+```
+
+### **Evaluation and Interpretations:**
+
+The UMAP visualisation below shows the DBSCAN result. Most petitions form a single dense cluster, with no clear separation into multiple high-density groups. Examining these anomalous petitions suggests that they tend to be either highly specific or unusual in their requests (e.g. niche local demands or strange phrasing), which places them outside the dominant thematic patterns of the corpus. This supports the interpretation that UK petitions are broadly homogeneous in structure, with only a small number deviating meaningfully from the main distribution.
+
+```{python}
+# ── Visualise DBSCAN clusters in UMAP space ─────────────────────────────────
+if UMAP_AVAILABLE:
+    fig, axes = plt.subplots(1, 2, figsize=(14, 5))
+
+    db_labels = sorted(petitions['cluster_db'].unique())
+    cmap_db = plt.cm.get_cmap('tab10', max(len(db_labels), 2))
+
+    for lbl in db_labels:
+        mask = petitions['cluster_db'] == lbl
+        color  = 'black' if lbl == -1 else cmap_db(lbl)
+        marker = 'x'     if lbl == -1 else 'o'
+        ms     = 100     if lbl == -1 else 40
+        label  = 'Noise (outlier)' if lbl == -1 else f'Cluster {lbl}'
+
+        axes[0].scatter(
+            petitions.loc[mask, 'UMAP1'], petitions.loc[mask, 'UMAP2'],
+            c=[color], marker=marker, s=ms, alpha=0.8,
+            label=label, edgecolors='white', linewidth=0.3
+        )
+
+    axes[0].set_title('DBSCAN Clusters in UMAP Space')
+    axes[0].set_xlabel('UMAP 1')
+    axes[0].set_ylabel('UMAP 2')
+    axes[0].legend(fontsize=8)
+
+    # Who are the noise points?
+    noise = petitions[petitions['cluster_db'] == -1][[
+        'action', 'signature_count', 'government_response_at'
+    ]].head(10).copy()
+
+    axes[1].axis('off')
+    if len(noise):
+        tbl = axes[1].table(cellText=noise.fillna('').values,
+            colLabels=noise.columns, loc='center', cellLoc='left')
+        tbl.auto_set_font_size(False)
+        tbl.set_fontsize(8)
+        tbl.scale(1, 1.4)
+
+    axes[1].set_title('DBSCAN Noise Points — anomalous petitions', pad=20)
+    plt.tight_layout()
+    plt.show()
+```
+
+Among the small number of anomalous petitions, one notable case stands out. There is a petition with a relatively high number of signatures (5,911) that is still classified as noise by DBSCAN. This suggests that anomaly detection here is not driven by popularity or engagement, but by textual and thematic structure in the corpus.
+
+```{python}
+noise_mask = petitions["cluster_db"] == -1
+petitions.loc[noise_mask & (petitions["signature_count"] > 5000), ["action", "signature_count", "government_response_at"]]
+```
+
+We then prepare the `dbscan_summary` DataFrame for plotting.
+
+```{python}
+petitions["is_noise"] = petitions["cluster_db"] == -1
+petitions["has_response"] = petitions["government_response_at"].notna()
+
+dbscan_summary = petitions.groupby("is_noise").agg(
+    n_petitions=("is_noise", "size"),
+    mean_signatures=("signature_count", "mean"),
+    median_signatures=("signature_count", "median"),
+    max_signatures=("signature_count", "max"),
+    share_with_response=("has_response", "mean")
+).round(3)
+
+dbscan_summary = dbscan_summary.rename(index={False: "Main cluster", True: "Noise"}).reset_index()
+
+dbscan_summary
+```
+
+The two bar plots below show that petitions classified as DBSCAN noise attract fewer signatures on average than petitions in the main dense cluster. This suggests that thematically unusual or weakly connected petitions are typically less successful at mobilising broad public support. However, there is no clear evidence here that noise petitions are more likely to receive a government response: in this sample, the response rate is extremely low overall and appears to be concentrated in the main cluster rather than among noise points. The main takeaway is therefore that anomalous petitions are better understood as structurally atypical and less widely supported, rather than as more unsuccessful in achieving action.
+
+```{python}
+fig, axes = plt.subplots(1, 2, figsize=(10, 4))
+
+dbscan_summary.plot(x="is_noise", y="mean_signatures", kind="bar", ax=axes[0],legend=False)
+axes[0].set_title("Anomalous petitions attract fewer signatures on average")
+axes[0].set_ylabel("Mean signatures")
+axes[0].set_xlabel("")
+axes[0].tick_params(axis="x", rotation=0)
+
+dbscan_summary.plot(x="is_noise", y="share_with_response", kind="bar", ax=axes[1], legend=False)
+axes[1].set_title("Typical petitions are more likely to receive a government response")
+axes[1].set_ylabel("Share with response")
+axes[1].set_xlabel("")
+axes[1].tick_params(axis="x", rotation=0)
+
+plt.subplots_adjust(wspace=1.4)
+plt.show()
+```
+
+## **Discussion and Conclusions**
+
+This analysis set out to answer the following research question:
+> _What themes are apparent across UK parliamentary petitions, and are some thematic petition types associated with greater public and parliamentary attention, as measured by signatures and government responses?_
+
+The LDA topic modelling demonstrated that UK petitions are organised around a relatively small number of substantively meaningful policy domains, including health, immigration, cost of living, justice, education and family, political reform, and digital regulation. These themes emerged directly from the language used by petitioners, suggesting that public political expression through petitions is structured around a stable set of issue areas which is consistent with what is salient in British media currently. At the same time, the probability distributions produced by LDA show that petitions are not purely single issue documents. Many petitions combine multiple concerns, which is consistent with real-world political problems where issues such as cost of living, welfare, and public services are closely intertwined. This reinforces why LDA is an appropriate topic modelling method here; it captures the mixture of political concerns in the corpus rather than forcing rigid classification.
+
+When linking themes to outcomes, the results show that government attention is unevenly distributed across topics. Petitions relating to reform and elections attract the highest median number of signatures, suggesting strong and consistent public engagement with institutional and democratic issues. Meanwhile, immigration petitions are the most likely to receive a government response, suggesting that government attention perhaps does not simply follow public support but is also shaped by political salience and policy priorities. This divergence between signatures and responses is significant. As a result, petition success cannot be understood through a single metric, and multiple dimensions are necessary to interpret the political impact and salience of a petition.
+
+The DBSCAN results add an important complementary perspective. Rather than revealing multiple dense clusters, DBSCAN identifies one dominant cluster with a very small number of noise points. This indicates that petitions are highly homogeneous in their overall structure, even when they concern different policy areas. Petitions  appear to follow a common rhetorical format, combining a clear demand with supporting justification, which produces the single dense group in feature space. The noise points identified by DBSCAN therefore represent genuinely atypical petitions, but not necessarily unsuccessful or unimportant ones. While some petitions are quite miniscule, such as the request to reduce Fredos to 10p, some anomalous petitions still attract many signatures, indicating that being unusual in structure or theme does not diminish the chance for public support and consequently government response. Anomalous petitions do not reflect their failure, but simply distinct requests and structures. 
+
+**Limitations:**
+
+1. The LDA model depends on modelling choices, including the number of topics and preprocessing decisions such as stopword removal. While `k=7` was justified using both diagnostics and domain knowledge, alternative values could return slightly different thematic structures. Topic models are inherently interpretive rather than definitive.
+
+2. Topic coherence and separation are not perfect, as shown in the pyLDAvis visualisation. Political issues naturally overlap, meaning that some topics may partially blend together. This limits the extent to which topics can be treated as fully distinct categories.
+
+3. The use of topic assignment simplifies the analysis by forcing each petition into a single category when comparing outcomes. This loses information about mixed topic petitions and may oversimplify how themes relate to signatures and responses.
+
+4. The outcome measures themselves have limitations. Signature counts are highly skewed, meaning that even median comparisons may not fully capture variation in success. Similarly, government response is stated to be a procedural threshold of requiring at least 10,000 signatures, not a measure of a petition's potential policy impact from the perspective of the government.
+
+5. The dataset reflects self-selected political participation. Petitions capture the concerns of those motivated and able to engage with petition creation, not the entire population. There may be more which is not present. 
+
+**Ethical Considerations:**
+
+1. Topic modelling does not identify “true” issues — it identifies patterns in language. The themes extracted reflect how people frame their concerns, not necessarily the objective importance or validity of those issues. Treating topics as definitive categories risks reifying socially constructed narratives.
+
+2. Anomaly detection must be interpreted carefully. As shown by DBSCAN, anomalies are not only errors, problematic, or unimportant petitions. Anomalous petitions can be simply deviations from dominant patterns. Labelling certain petitions as “noise” could be misinterpreted as dismissing minority concerns, which must be made clear to senior stakeholders that have less knowledge of the nature and outputs of unsupervised learning models. 
+
+3. There is a risk of overinterpreting model outputs as undeniable truths for the policy psace. For example, observing that immigration petitions receive more responses does not imply that they are more important, only that they are more likely to trigger formal replies. Models should therefore not be used by senior stakeholders and policymakers as a decision-making tool to determine which policy theme and petition requires more immediate attention. 
+
+In conclusion, this report highlights that UK petitions are structured, but not fragmented. A small number of policy themes dominate and government response is unevenly distributed across issues. Unsupervised learning reveals these patterns effectively, but its outputs must be interpreted cautiously, recognising both the methodological limitations and ethical considerations.
+
+# **Statement on AI Tools**
+AI was used in this assignment through to aid in debugging code when I struggled to figure out what was wrong and brainstorming when I got stuck on which direction to code next. For example, I was unsure of what the methodologies were behind LSA and LDA in the beginning of this assignment. Claude assisted me by pushing me to think about what they actually mean and how each would apply to my dataset to guide me on making a decision on which tool to use. I also used it when I couldn't find a function to do what I wanted easily online, therefore Claude assisted with my syntax occaisionally as well. I would say that I used Claude approximately 30% in this assignment. 
+
+Therefore, I relied on AI to occaisionally support my workflow, but I made the final methodological choices, interpretations, and writing decisions myself.The majority of my code is copied and adapted from the lecture notebooks therefore this is also the majority of the time my own work. The link to my chat with Claude used for this assignment can be found here: https://claude.ai/share/922846e2-e8b6-44c4-bbbe-d46ef21c6823
+
+# **Bibliography**
+
+GitHub Docs. (2025). Ignoring files - GitHub Docs. [online] Available at: https://docs.github.com/en/get-started/git-basics/ignoring-files [Accessed 11 Apr. 2026].
+
+Kpamegan, F. (2025). Understanding Isolation Forest for Anomaly Detection. [online] Medium. Available at: https://medium.com/@falonnekpamegan/understanding-isolation-forest-for-anomaly-detection-c5b3ee6006ce [Accessed 15 Apr. 2026].
+
+Krantz, T. and Jonker, A. (2025). Cosine similarity. [online] Ibm.com. Available at: https://www.ibm.com/think/topics/cosine-similarity [Accessed 13 Apr. 2026].
+
+Moss, A., Rosenzweig, C. and Litman, L. (n.d.). Pros & Cons of Different Sampling Methods. [online] CloudResearch. Available at: https://www.cloudresearch.com/resources/guides/sampling/pros-cons-of-different-sampling-methods/ [Accessed 13 Apr. 2026].
+
+pandas.pydata.org. (n.d.). pandas.DataFrame.sample — pandas 2.1.1 documentation. [online] Available at: https://pandas.pydata.org/docs/reference/api/pandas.DataFrame.sample.html [Accessed 13 Apr. 2026].
+
+Priyanthan Govindaraj (2025). Clustering in High-Dimensional Space: Building and Evaluating a Custom K-Means Algorithm. [online] Medium. Available at: https://medium.com/@govindarajpriyanthan/clustering-in-high-dimensional-space-building-and-evaluating-a-custom-k-means-algorithm-49802d63a6fc [Accessed 13 Apr. 2026].
+
+Pykes, K. (2023). What is Topic Modeling? An Introduction With Examples. [online] Datacamp.com. Available at: https://www.datacamp.com/tutorial/what-is-topic-modeling [Accessed 15 Apr. 2026].
+
+scikit-learn-extra.readthedocs.io. (n.d.). sklearn_extra.cluster.KMedoids — scikit-learn-extra 0.2.0 documentation. [online] Available at: https://scikit-learn-extra.readthedocs.io/en/stable/generated/sklearn_extra.cluster.KMedoids.html [Accessed 13 Apr. 2026].
+
+Wijono, W. (2024). Practical Guide to Topic Modeling with Latent Dirichlet Allocation (LDA). [online] Medium. Available at: https://medium.com/data-science/practical-guide-to-topic-modeling-with-lda-05cd6b027bdf [Accessed 15 Apr. 2026].
+

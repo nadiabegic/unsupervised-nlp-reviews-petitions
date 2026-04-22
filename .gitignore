@@ -1,5 +1,6 @@
 
 # Ensure large data csv files are not tracked by GitHub
 
+data/
 data/glassdoor_reviews.csv
 data/uk_petitions_final.csv

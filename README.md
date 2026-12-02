@@ -22,8 +22,3 @@ This dataset contains petitions submitted to the UK Government and Parliament vi
 For petitions that reached 10,000 signatures, a government response is included. For petitions that reached 100,000 signatures, a record of whether the petition was debated in Parliament is also available. The dataset covers petitions from the current parliamentary session.
 
 **Further information**: [UK Parliament Petitions Committee](https://www.parliament.uk/get-involved/sign-a-petition/e-petitions/)
-
----
-
-**Good luck! 🍀**
-
